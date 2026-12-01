@@ -1,0 +1,18 @@
+# Personal files: settings, logs, shortcuts, backups
+*.json
+*.log
+*.lnk
+*.bak
+*.bak-*
+*.tgz
+_to_delete/
+old-source/
+Claude outputs/
+smoke_shots/
+
+# Build output
+__pycache__/
+*.pyc
+build/
+dist/
+Cinema-windows.zip

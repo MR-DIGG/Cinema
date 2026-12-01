@@ -1,0 +1,64 @@
+name: Build Cinema.exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Paint the icon
+        run: python tools/make_icon.py build/cinema.ico
+
+      - name: Build
+        run: pyinstaller --noconfirm --clean cinema.spec
+
+      - name: Check it starts
+        shell: pwsh
+        run: ./tools/check_start.ps1
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/Cinema/* -DestinationPath Cinema-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinema-windows
+          path: Cinema-windows.zip
+
+      - name: Publish as the "latest" release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f latest
+          git push -f origin latest
+          notes="Built from $(git rev-parse --short HEAD) on $(date -u '+%Y-%m-%d %H:%M UTC')"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --notes "$notes"
+          else
+            gh release create latest --title "Latest Cinema build" --notes "$notes"
+          fi
+          gh release upload latest Cinema-windows.zip --clobber
