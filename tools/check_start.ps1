@@ -46,6 +46,14 @@ for ($i = 0; $i -lt 90; $i++) {
     if ($title -match "^Cin") { $ok = $true; break }
 }
 Show-Windows "after $i s,"
+# Then make sure it stays up (the splash hands over to the main window).
+for ($j = 0; $ok -and $j -lt 20; $j++) {
+    Start-Sleep -Seconds 1
+    $p.Refresh()
+    if ($p.HasExited) { throw "Cinema.exe quit by itself after starting (exit code $($p.ExitCode))." }
+    if ($p.MainWindowTitle -match "exception|error|failed") { throw "Cinema.exe showed an error: $($p.MainWindowTitle)" }
+}
+Show-Windows "20 s later,"
 Get-Process -Name Cinema -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not $ok) { throw "Cinema.exe did not open its window within 90 seconds." }
 Write-Host "Cinema.exe starts fine."
