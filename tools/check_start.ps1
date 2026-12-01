@@ -1,18 +1,38 @@
-# Checks that the built Cinema.exe starts: the window comes up, and the
-# background worker runs and answers.
+# Checks that the built Cinema.exe starts: the background worker runs and
+# answers, and the app's window comes up.
 $ErrorActionPreference = "Stop"
-$exe = Join-Path $PSScriptRoot "..\dist\Cinema\Cinema.exe" | Resolve-Path
-
-# 1. The background worker (the built app running itself as a helper).
+$exe = (Resolve-Path (Join-Path $PSScriptRoot "..\dist\Cinema\Cinema.exe")).Path
 $tmp = Join-Path $env:RUNNER_TEMP "cinema-check"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-$out = Join-Path $tmp "worker.out"; $err = Join-Path $tmp "worker.err"
-$w = Start-Process -FilePath $exe -ArgumentList "--worker","app.local_data.worker","--list-roots","--data-dir",$tmp `
-     -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+
+function Show-Windows($label) {
+    Get-Process -Name Cinema -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "$label pid $($_.Id) window: '$($_.MainWindowTitle)'" }
+}
+
+# 1. The background worker (the built app running itself as a helper).
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $exe
+$psi.Arguments = "--worker app.local_data.worker --list-roots --data-dir `"$tmp`""
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.RedirectStandardInput = $true
+$w = [System.Diagnostics.Process]::Start($psi)
+$outTask = $w.StandardOutput.ReadToEndAsync()
+$errTask = $w.StandardError.ReadToEndAsync()
+if (-not $w.WaitForExit(60000)) {
+    Show-Windows "stuck worker"
+    $w.Kill()
+    $log = Join-Path $env:TEMP "cinema-worker-error.log"
+    if (Test-Path $log) { Get-Content $log }
+    throw "The worker did not finish within 60 seconds."
+}
 Write-Host "worker exit code: $($w.ExitCode)"
-Write-Host "worker said: $(Get-Content $out -Raw)"
-if ($w.ExitCode -ne 0) { Get-Content $err; throw "The worker did not run." }
-if (-not (Get-Content $out -Raw)) { throw "The worker printed nothing." }
+Write-Host "worker said: $($outTask.Result)"
+if ($errTask.Result) { Write-Host "worker stderr: $($errTask.Result)" }
+if ($w.ExitCode -ne 0) { throw "The worker did not run." }
+if (-not $outTask.Result) { throw "The worker printed nothing." }
 
 # 2. The app itself: start it, wait for its window, then close it.
 $p = Start-Process -FilePath $exe -PassThru
@@ -25,7 +45,7 @@ for ($i = 0; $i -lt 90; $i++) {
     if ($title -match "exception|error|failed") { throw "Cinema.exe showed an error: $title" }
     if ($title -match "^Cin") { $ok = $true; break }
 }
-Write-Host "window title after $i s: '$($p.MainWindowTitle)'"
+Show-Windows "after $i s,"
 Get-Process -Name Cinema -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not $ok) { throw "Cinema.exe did not open its window within 90 seconds." }
 Write-Host "Cinema.exe starts fine."

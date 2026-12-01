@@ -78,5 +78,35 @@ def run_worker_if_asked(argv: list[str]) -> None:
     os.environ.setdefault("PYTHONUTF8", "1")
     import runpy
     sys.argv = [module] + list(argv[3:])
-    runpy.run_module(module, run_name="__main__", alter_sys=True)
-    sys.exit(0)
+    code = 0
+    try:
+        runpy.run_module(module, run_name="__main__", alter_sys=True)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+    except BaseException:
+        # Never let a worker fall through to a crash dialog: nobody would see
+        # it, and the app would wait on it forever.
+        import tempfile
+        import traceback
+        text = traceback.format_exc()
+        try:
+            if sys.stderr is not None:
+                sys.stderr.write(text)
+        except Exception:
+            pass
+        try:
+            log = os.path.join(tempfile.gettempdir(), "cinema-worker-error.log")
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        except Exception:
+            pass
+        code = 1
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None:
+                stream.flush()
+        except Exception:
+            pass
+    # ``os._exit``: a reader thread still blocked on stdin must not hold the
+    # process open at shutdown.
+    os._exit(code)
