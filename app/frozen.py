@@ -76,11 +76,11 @@ def run_worker_if_asked(argv: list[str]) -> None:
             if stream is not None:
                 setattr(sys, name, stream)
     os.environ.setdefault("PYTHONUTF8", "1")
-    import runpy
+    import importlib
     sys.argv = [module] + list(argv[3:])
     code = 0
     try:
-        runpy.run_module(module, run_name="__main__", alter_sys=True)
+        code = importlib.import_module(module).main(list(argv[3:])) or 0
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     except BaseException:
