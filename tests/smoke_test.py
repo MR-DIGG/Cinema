@@ -1,7 +1,7 @@
 """Headless smoke test: boots the app offscreen, drives every window, and
 writes PNG renders so the layouts can be eyeballed.
 
-    QT_QPA_PLATFORM=offscreen python smoke_test.py
+    QT_QPA_PLATFORM=offscreen python tests/smoke_test.py
 
 Non-zero exit on failure.  Run after every UI change, and extend it as Part II
 lands.
@@ -62,11 +62,15 @@ from PySide6.QtGui import (QColor, QEnterEvent, QImage, QKeyEvent, QMouseEvent,
                            QPainter, QPixmap, QPolygonF, QRegion)
 from PySide6.QtWidgets import QApplication, QWidget
 
+# The test lives in tests/; the app is one folder up.
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
 from app import log_entry_popup, theme
 
 # Renders go beside this file, not into /tmp: on Windows /tmp does not exist
 # and every grab().save() silently returned False.
-SHOTS = Path(__file__).resolve().parent / "smoke_shots"
+SHOTS = ROOT / "smoke_shots"
 
 results = []
 app = None
@@ -8110,7 +8114,7 @@ def startup_checks(mw, state):
           and Path(main_part).name == "main.py" and Path(main_part).is_absolute()
           and Path(main_part).is_file()
           and Path(main_part).resolve()
-          == (Path(__file__).resolve().parent / "main.py").resolve())
+          == (ROOT / "main.py").resolve())
     check("the interpreter is pythonw.exe beside sys.executable when it "
           "exists, else sys.executable",
           python_part == str(beside if beside.is_file()
@@ -8286,11 +8290,11 @@ def startup_checks(mw, state):
           and theme.SURFACE_CONTROL in sheet and theme.TEXT_PRIMARY in sheet
           and theme.SURFACE_CONTROL_HOVER in sheet
           and theme.LINE_CONTROL in sheet)
-    importers = [name for name in sorted(os.listdir(Path(__file__).parent / "app"))
+    importers = [name for name in sorted(os.listdir(ROOT / "app"))
                  if name.endswith(".py")
                  and re.search(
                      r"^from PySide6\.QtWidgets import[^\n]*\bQMenu\b",
-                     (Path(__file__).parent / "app" / name).read_text("utf-8"),
+                     (ROOT / "app" / name).read_text("utf-8"),
                      re.M)]
     check("and it is the only module in the app that imports QMenu",
           importers == ["tray.py"])
@@ -8815,9 +8819,9 @@ def startup_checks(mw, state):
           "CREATE_NO_WINDOW" not in _read_source(_shortcut)
           and "0x08000000" in _read_source(_shortcut)
           and "powershell" in _read_source(_shortcut)
-          and not any("powershell" in (Path(__file__).parent / "app" / n)
+          and not any("powershell" in (ROOT / "app" / n)
                       .read_text("utf-8")
-                      for n in os.listdir(Path(__file__).parent / "app")
+                      for n in os.listdir(ROOT / "app")
                       if n.endswith(".py") and n != "shortcut.py"))
     shutil.rmtree(box, ignore_errors=True)
 

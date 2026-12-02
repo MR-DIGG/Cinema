@@ -2,20 +2,20 @@
 REM ---------------------------------------------------------------------------
 REM  Cinema - double-click launcher.
 REM
-REM  Runs main.py from this folder, whatever directory Explorer happens to
+REM  Runs main.py from the project folder (one up from here), whatever directory Explorer happens to
 REM  start it in.  On a clean exit the window closes by itself; on a crash it
 REM  stays open so you can read the traceback.
 REM ---------------------------------------------------------------------------
 
 title Cinema
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 if not exist "main.py" (
     echo.
     echo  ERROR: main.py not found in:
     echo    %~dp0
     echo.
-    echo  Keep this launcher in the project folder next to main.py.
+    echo  Keep this launcher in the scripts folder of the project.
     echo.
     pause
     exit /b 1

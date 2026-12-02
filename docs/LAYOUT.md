@@ -8784,10 +8784,11 @@ because add-then-remove loses a root's id and therefore every probe row and matc
 |---|---|
 | `main.py` | Entry point; app metadata; splash → main-window handover; since 2026-09-20 `attach_log` (the console-less run's `cinema.log`), the `--hidden` boot, and the second copy's show-me ask (§11.11) |
 | `requirements.txt` | `PySide6>=6.6`, `python-vlc>=3.0.20` — **two lines, and it stays that way** |
-| `smoke_test.py` | **2,103** headless checks (2026-09-06 audit; 2,097 that morning, 1,833 on 2026-09-02). Owns a fixture `matched_data.db` built through `local_data/schema.py` — plus a fixture `local_data.db` whose four probe rows now carry `resolution_class` and `hdr_format` as well as durations, so one title has a 4K HDR copy, one has a copy whose probe **failed**, and one has two copies of a single form that must group into one bubble — and seeds its sandbox `profiles.json` **before** boot — the home rails read the profile now, so a first-run account would leave them empty and everything below them untestable |
-| `LAYOUT.md` | This file — the only document (§0) |
-| `ROUGH_UI_DEVELOPMENT.md` | The Facet design record. Not structure; exempt from §0's one-document rule |
-| `Run Cinema.cmd` · `Open Data Folder.cmd` | Launchers. The second mirrors `paths.py`'s accented-folder rule — §10.3 |
+| `tests/smoke_test.py` | **2,103** headless checks (2026-09-06 audit; 2,097 that morning, 1,833 on 2026-09-02). Owns a fixture `matched_data.db` built through `local_data/schema.py` — plus a fixture `local_data.db` whose four probe rows now carry `resolution_class` and `hdr_format` as well as durations, so one title has a 4K HDR copy, one has a copy whose probe **failed**, and one has two copies of a single form that must group into one bubble — and seeds its sandbox `profiles.json` **before** boot — the home rails read the profile now, so a first-run account would leave them empty and everything below them untestable |
+| `docs/LAYOUT.md` | This file — the only document (§0) |
+| `docs/archive/ROUGH_UI_DEVELOPMENT.md` | The Facet design record. Not structure; exempt from §0's one-document rule |
+| `scripts/Run Cinema.cmd` · `scripts/Open Data Folder.cmd` | Launchers. The second mirrors `paths.py`'s accented-folder rule — §10.3 |
+| `docs/TEMP_CARRYOVER.md` · `docs/archive/spike_overlay.py` | The carry-over notes and the S1 compositing spike (§18.11), kept for the record |
 | `app/__init__.py` | Re-exports `APP_NAME`, `APP_VERSION` |
 | `app/theme.py` | The Facet system, §1–§8, plus §9 window chrome — see §3 |
 | `app/splash.py` | `SplashScreen` + the film-reel animation |
@@ -8894,7 +8895,7 @@ because add-then-remove loses a root's id and therefore every probe row and matc
 > Explore page never opens `online_data.db` at all, and the eight-gigabyte file is touched
 > only by Match.
 
-**Smoke test:** `QT_QPA_PLATFORM=offscreen python smoke_test.py` — **1,833 checks** (2026-09-02), in the
+**Smoke test:** `QT_QPA_PLATFORM=offscreen python tests/smoke_test.py` — **1,833 checks** (2026-09-02), in the
 order the app itself is assembled.
 
 **Boot and the home page.** The splash's flags, its fixed frame, and that the cut leaves the
@@ -9019,7 +9020,7 @@ bring the window up. The same start paints `cinema.ico` beside the data files an
 on `main.py` — so there is a thing to double-click and a button that pins. Settings → Startup
 switches the Run entry and the desktop shortcut off and on and prints what each holds. A
 `--hidden` run has no console, so its tracebacks go to `cinema.log` beside the data files;
-`Run Cinema.cmd` stays the way in with a console.
+`scripts/Run Cinema.cmd` stays the way in with a console.
 
 **Two things are needed that `pip` will not install, and neither is a Python package.**
 
