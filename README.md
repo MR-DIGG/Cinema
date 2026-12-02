@@ -1,25 +1,74 @@
 # Cinéma
 
-A personal desktop media player for Windows (PySide6 + libVLC).
+A personal media player for Windows. Point it at the folders where your films
+and shows live, and Cinéma turns them into a browsable library with pictures,
+credits and genres, then plays them with VLC.
 
-## Getting the app
+![The Cinéma home page](docs/images/home.png)
 
-Every change pushed to `main` is built into a ready-to-run Windows app by
-GitHub Actions (`.github/workflows/build.yml`), checked that it starts, and
-published as the **latest** release: `Cinema-windows.zip`, holding
-`Cinema.exe` and its `_internal` folder. Unzip both side by side and run
+## What it does
+
+- **Home** shows what you were watching, your watchlist and your Top 4 films.
+- **Explore** sorts the whole library into rows by genre, decade and director,
+  with filters, search and an "I can't choose" button that picks for you.
+- **Log** keeps a diary of what you watched and when.
+- **Library matching** scans your folders, works out what each file is, and
+  fills in details from Wikidata and IMDb's public datasets.
+- **Runs quietly** from the system tray and starts with Windows.
+- **Remote** lets another screen on your home network browse and play your
+  library.
+
+![The Explore page](docs/images/explore.png)
+
+*Screenshots are from the automated test, so the titles are placeholders.*
+
+## Download
+
+Get **[Cinema-windows.zip](https://github.com/MR-DIGG/Cinema/releases/download/latest/Cinema-windows.zip)**
+from the [latest release](https://github.com/MR-DIGG/Cinema/releases/tag/latest).
+Unzip it anywhere, keeping `Cinema.exe` next to its `_internal` folder, and run
 `Cinema.exe`.
 
-Needs VLC installed (for playback) and, for media details, `ffprobe`/`ffmpeg`
-as before.
+You also need:
 
-## Running from source
+- **[VLC](https://www.videolan.org/vlc/)** (64-bit) for playback.
+- **[FFmpeg](https://ffmpeg.org/download.html)**, with `ffprobe` on your PATH,
+  for reading resolution, HDR and running time from your files.
 
-    pip install -r requirements.txt
-    python main.py
+A fresh build is made automatically every time the code changes.
 
-## Building locally
+## For developers
 
-    pip install -r requirements.txt pyinstaller
-    python tools/make_icon.py build/cinema.ico
-    pyinstaller --noconfirm cinema.spec
+Cinéma is written in Python with PySide6 (Qt 6) and python-vlc.
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+Run the headless test, which also saves screenshots of every window to
+`smoke_shots/`:
+
+```bash
+QT_QPA_PLATFORM=offscreen python tests/smoke_test.py
+```
+
+Build `Cinema.exe` locally:
+
+```bash
+pip install -r requirements.txt pyinstaller
+python tools/make_icon.py build/cinema.ico
+pyinstaller --noconfirm cinema.spec
+```
+
+### What's where
+
+| Folder | Contents |
+|---|---|
+| `app/` | The application |
+| `app/local_data/` | Scanning and matching your media folders |
+| `app/online_data/` | Building the film and TV catalogue |
+| `docs/` | [`LAYOUT.md`](docs/LAYOUT.md), the full design reference, plus screenshots and archived design notes |
+| `scripts/` | Windows launchers: run from source with a console, or open the data folder |
+| `tests/` | The headless smoke test |
+| `tools/` | Build helpers: the icon painter and the start check |
