@@ -91,7 +91,7 @@ from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient,
                            QPainter, QPen)
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import theme
+from . import playback_timing, theme
 from PySide6.QtGui import QFontMetricsF
 
 from .end_roll import (END_ROLL_SAMPLE_S, END_ROLL_SNAP_W, EndRollWatch,
@@ -1151,6 +1151,9 @@ class PlayerPage(QWidget):
             except Exception:
                 pass
             self._player = None
+        # Hand back the 1 ms timer and power-throttling opt-out the film held
+        # (``playback_timing``): the tray app must not keep them when idle.
+        playback_timing.release()
         self.play_button.set_playing(False)
         self._discard_snapshot()
 
@@ -1187,6 +1190,9 @@ class PlayerPage(QWidget):
             except Exception:
                 pass
             self._embed()
+            # Even frame pacing — see ``playback_timing`` for why Cinéma tore
+            # where VLC itself did not (2026-12-02).
+            playback_timing.acquire()
             self._player.play()
             self._apply_volume()
             if self._rate != 1.0:
