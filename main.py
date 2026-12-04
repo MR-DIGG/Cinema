@@ -40,7 +40,8 @@ class Bootstrapper:
 
     def __init__(self, app: QApplication, profile_path=None, data_dir=None,
                  tags_path=None, log_path=None, hidden=False, registry=None,
-                 shortcut_store=None):
+                 shortcut_store=None, truly_secret=None,
+                 started_by_truly=False):
         self.app = app
         # Every window in the app takes its icon from the application, and
         # this is the one place every window is built under — the splash
@@ -78,6 +79,12 @@ class Bootstrapper:
         #: ``None`` is the shell on Windows and nothing elsewhere; the smoke
         #: test passes a ``DictShortcutStore`` so a run writes no ``.lnk``.
         self.shortcut_store = shortcut_store
+        #: Truly's door (``app/truly``): opened after the window exists when
+        #: a secret is given.  ``main()`` gives one; the smoke test does not,
+        #: so a test run never listens on a port.
+        self.truly_secret = truly_secret
+        self.started_by_truly = bool(started_by_truly)
+        self.truly = None
         #: A show request that arrived while the window was still being
         #: built hidden — honoured from ``_cut_to_main``.
         self._show_when_built = False
@@ -188,6 +195,16 @@ class Bootstrapper:
             warn_once("shortcuts could not be reconciled",
                       shortcuts.reconcile(desktop))
             self.main_window.set_shortcuts(shortcuts)
+            if self.truly_secret:
+                from app.truly import TrulyServer
+                self.truly = TrulyServer(self.main_window, self.truly_secret,
+                                         self.started_by_truly,
+                                         self.main_window)
+                if self.truly.start():
+                    self.main_window.set_truly(self.truly)
+                else:
+                    print("cinema: Truly connection unavailable — %s"
+                          % self.truly.error, file=sys.stderr, flush=True)
             tray_available = TrayIcon.available()
             if tray_available:
                 self.main_window.set_tray(
@@ -287,7 +304,10 @@ def main() -> int:
     from app.window_decoration import warn_once
     warn_once("app identity", startup.set_app_user_model_id())
 
-    hidden = startup.HIDDEN_ARG in sys.argv
+    from app import truly
+    # Started by Truly: the sign-in start's no-window boot, tray icon only.
+    by_truly = truly.BACKGROUND_ARG in sys.argv
+    hidden = startup.HIDDEN_ARG in sys.argv or by_truly
     app = QApplication(sys.argv)
     app.setApplicationName(theme.APP_NAME)
     app.setApplicationVersion(theme.APP_VERSION)
@@ -297,6 +317,10 @@ def main() -> int:
     channel = startup.instance_channel(Layout(None).root)
 
     lock = acquire_single_instance()
+    if lock is None and by_truly:
+        # Truly wanted us running and we already are: the running copy is
+        # the one she talks to.  Never pop its window up for her.
+        return 0
     if lock is None:
         # §11.11: a second launch is a request to see the running copy.  It
         # asks over the channel and exits with nothing on screen; the splash
@@ -314,7 +338,18 @@ def main() -> int:
         app.exec()
         return 1
 
-    boot = Bootstrapper(app, hidden=hidden)
+    # Truly's secret and connection file.  A failure here costs only the
+    # connection, never the app.
+    truly_secret = None
+    try:
+        truly_secret = truly.load_or_make_secret(Layout(None).root)
+        truly.write_connection_file(truly_secret, truly.start_path())
+    except Exception as exc:                          # noqa: BLE001
+        print("cinema: Truly connection file not written — %s" % exc,
+              file=sys.stderr, flush=True)
+
+    boot = Bootstrapper(app, hidden=hidden, truly_secret=truly_secret,
+                        started_by_truly=by_truly)
     # Listening before the boot starts, so a second launch during a long
     # boot is remembered rather than refused.
     show_server = startup.ShowRequestServer(app)

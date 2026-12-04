@@ -910,6 +910,7 @@ def after_boot(boot, state):
     binge_playback_backup_checks(mw, state)
     screen_share_checks(mw, state)
     remote_checks(mw, state)
+    truly_checks(mw, state)
     online_data_offline_checks(state)
     start_online_data_job(mw, state)
 
@@ -14938,6 +14939,239 @@ def screen_share_checks(mw, state):
 
 
 # ======================================================= §11.10 the remote
+
+def truly_checks(mw, state):
+    """Truly — the assistant's door: the file, the secret, the server, the
+    seven commands, the strip that tells the person, and quit's rules.
+
+    Requests run on a worker thread while this thread pumps events, for
+    ``remote_checks``' reason: every command is answered on the GUI thread.
+    No real Manage Data job is started — the stage commands are driven
+    against a stand-in window, so a run never scans the tester's folders."""
+    import threading
+    import tomllib
+    import urllib.request
+    from app import truly as T
+
+    section("Truly — the connection")
+    sandbox = state["sandbox"]
+    # --- the secret and the file ------------------------------------------
+    secret = T.load_or_make_secret(sandbox / "truly-data")
+    check("the secret is made on first use: 32 letters and digits",
+          len(secret) == 32 and secret.isalnum())
+    check("and the same secret comes back next time",
+          T.load_or_make_secret(sandbox / "truly-data") == secret)
+    check("a second install gets a different secret",
+          T.load_or_make_secret(sandbox / "truly-data-2") != secret)
+    check("no Truly folder, no file written",
+          T.write_connection_file(secret, "C:/x/Cinema.exe",
+                                  sandbox / "no-truly") is None)
+    (sandbox / "Truly").mkdir()
+    path = T.write_connection_file(secret, "C:/x/Cinema.exe",
+                                   sandbox / "Truly")
+    check("the file lands in connections/cinema/",
+          path == sandbox / "Truly" / "connections" / "cinema"
+          / "truly-connection.toml" and path.exists())
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    check("the file parses as TOML with Truly's required fields",
+          doc["truly_connection"] == 1 and doc["id"] == "cinema"
+          and doc["secret"] == secret and doc["uses_internet"] is False
+          and doc["reach"]["url"] == "http://127.0.0.1:%d" % T.PORT
+          and doc["reach"]["start"] == "C:/x/Cinema.exe"
+          and doc["reach"]["start_args"] == [T.BACKGROUND_ARG])
+    effects = {a["name"]: a["effect"] for a in doc["actions"]}
+    check("exactly Ian's commands, each with an honest effect",
+          effects == {"read_watch_log": "look", "list_watchlist": "look",
+                      "add_to_watchlist": "make",
+                      "remove_from_watchlist": "remove",
+                      "scan_library": "change", "probe_library": "change",
+                      "match_library": "change"})
+    check("no version line, so an update never switches Truly off",
+          "version" not in doc)
+    stamp = path.stat().st_mtime_ns
+    T.write_connection_file(secret, "C:/x/Cinema.exe", sandbox / "Truly")
+    check("an unchanged file is not rewritten",
+          path.stat().st_mtime_ns == stamp)
+    check("the source never holds a secret",
+          "secret = \"" not in _read_source(T).replace('"secret = %s"', ""))
+
+    # --- the server --------------------------------------------------------
+    server = T.TrulyServer(mw, secret, started_by_truly=False, parent=mw)
+    check("the server listens on 127.0.0.1", server.start(0)
+          and server._httpd.server_address[0] == "127.0.0.1")
+    mw.set_truly(server)
+    base = "http://127.0.0.1:%d/truly/v1/" % server.port()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(path, body=None, key=secret, extra=None):
+        headers = {"Content-Type": "application/json"}
+        if key is not None:
+            headers[T.SECRET_HEADER] = key
+        headers.update(extra or {})
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(base + path, data=data, headers=headers,
+                                     method="GET" if body is None else "POST")
+        try:
+            with opener.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8") or "{}")
+
+    def run(path, body=None, **kw):
+        out = {}
+        t = threading.Thread(target=lambda: out.update(r=call(path, body, **kw)))
+        t.start()
+        _pump_until(lambda: not t.is_alive(), 15000)
+        return out.get("r", (0, {}))
+
+    def act(name, **args):
+        return run("actions/" + name, {"truly_connection": 1,
+                                       "request_id": "x", "action": name,
+                                       "args": args})
+
+    import urllib.error
+    check("health without the secret is refused (403)",
+          run("health", key=None)[0] == 403)
+    check("health with a wrong secret is refused (403)",
+          run("health", key="x" * 32)[0] == 403)
+    check("a request from a web page is refused (403)",
+          run("health", extra={"Origin": "http://evil.example"})[0] == 403)
+    check("health with the secret answers ok",
+          run("health") == (200, {"ok": True}))
+    status, reply = act("delete_everything")
+    check("a command not on the list is refused in words",
+          status == 200 and reply.get("ok") is False and reply.get("error"))
+
+    status, reply = act("list_watchlist")
+    names = [r.media_title for r in mw.profile.watchlist()]
+    first = mw.library.hydrate(mw.profile.watchlist()[0]) \
+        if names else None
+    check("list_watchlist reads the watchlist, newest first",
+          reply.get("ok") is True and (
+              "empty" in reply["output"] if not names else
+              reply["output"].splitlines()[1].startswith(
+                  "- " + (getattr(first, "title_text", "") or names[0]))))
+
+    status, reply = act("read_watch_log")
+    check("read_watch_log answers (and only reads)",
+          reply.get("ok") is True and "output" in reply)
+
+    movie = next(r for r in state["rows"] if r["media_kind"] == "movie"
+                 and r["tconst"] not in mw.profile.watchlist()
+                 and not mw.profile.in_watchlist(r["tconst"])
+                 and not r.get("is_adult")
+                 and sum(1 for o in state["rows"]
+                         if o["title_text"] == r["title_text"]) == 1)
+    status, reply = act("add_to_watchlist", title=movie["title_text"])
+    check("add_to_watchlist adds a library title by name",
+          reply.get("ok") is True
+          and mw.profile.in_watchlist(movie["tconst"]))
+    check("and the open window's strip says so",
+          mw.truly_strip.isVisible()
+          and movie["title_text"] in mw.truly_strip.text()
+          and not mw.truly_strip.needs_refresh())
+    status, reply = act("add_to_watchlist", title=movie["title_text"])
+    check("adding it twice changes nothing",
+          reply.get("ok") is True and "already" in reply["output"])
+    status, reply = act("add_to_watchlist", title="Zzz No Such Film Qqq")
+    check("a title Ian doesn't own is refused in words",
+          reply.get("ok") is False and "couldn't find" in reply["error"])
+    status, reply = act("remove_from_watchlist", title=movie["title_text"])
+    check("remove_from_watchlist takes it off",
+          reply.get("ok") is True
+          and not mw.profile.in_watchlist(movie["tconst"])
+          and "off your watchlist" in mw.truly_strip.text())
+    mw.truly_strip.dismiss()
+
+    # --- the stage commands, against a stand-in Manage Data -----------------
+    from PySide6.QtCore import QObject, Signal
+
+    class _Job(QObject):
+        finished = Signal(bool, str)
+
+        def __init__(self):
+            super().__init__()
+            self.busy = False
+            self.stage = ""
+
+    class _Manage:
+        def __init__(self):
+            self.local_job, self.online_job = _Job(), _Job()
+            self.ran = []
+
+        def _stage_available(self, stage):
+            return True, ""
+
+        def run_stage(self, stage):
+            self.ran.append(stage)
+            self.local_job.busy, self.local_job.stage = True, stage
+
+    stand_in = _Manage()
+    real_manage = mw.manage_data
+    mw.manage_data = lambda: stand_in
+    reloads = []
+    real_reload = mw.library.reload
+    mw.library.reload = lambda: reloads.append(True)
+    sent = []
+    server.send_notice = lambda name, msg: sent.append((name, msg))
+    try:
+        status, reply = act("scan_library")
+        check("scan_library presses Scan and returns straight away",
+              reply.get("ok") is True and stand_in.ran == ["scan"])
+        status, reply = act("probe_library")
+        check("a second job while one runs is refused in words",
+              reply.get("ok") is False and "already running" in reply["error"]
+              and stand_in.ran == ["scan"])
+        # The real window emits library_changed first, then the job's own
+        # finished — the order ``ManageDataWindow`` connects them in.
+        mw.on_library_changed()
+        stand_in.local_job.busy = False
+        stand_in.local_job.finished.emit(True, "12 files")
+        check("with the window open, the library is NOT reloaded unasked",
+              reloads == [])
+        check("the strip asks to Refresh instead",
+              mw.truly_strip.isVisible() and mw.truly_strip.needs_refresh()
+              and "Scan" in mw.truly_strip.text()
+              and not mw.truly_strip.refresh_action.isHidden())
+        check("and Truly is sent a job_finished notice",
+              sent and sent[0][0] == "job_finished"
+              and "Scan finished" in sent[0][1])
+        mw.truly_strip.refresh_action.click()
+        app.processEvents()
+        check("Refresh reloads the library and puts the strip away",
+              reloads == [True] and not mw.truly_strip.isVisible())
+    finally:
+        mw.manage_data = real_manage
+        del mw.manage_data
+        mw.library.reload = real_reload
+        del mw.library.reload
+
+    # --- quit --------------------------------------------------------------
+    quits = []
+    mw.quit = lambda: quits.append(True)
+    try:
+        status, reply = run("quit", {"truly_connection": 1, "reason": "idle"})
+        check("quit is refused when Ian opened Cinéma himself",
+              reply.get("ok") is False and quits == [])
+        server._started_by_truly = True
+        status, reply = run("quit", {"truly_connection": 1, "reason": "idle"})
+        check("and refused once Ian has the window open, even if Truly "
+              "started it", reply.get("ok") is False and quits == [])
+        server._taken_over = False
+        status, reply = run("quit", {"truly_connection": 1, "reason": "idle"})
+        _pump_until(lambda: quits, 2000)
+        check("a background copy Truly started closes when asked",
+              reply.get("ok") is True and quits == [True])
+    finally:
+        del mw.quit
+        server.close()
+        mw.truly = None
+    main_src = _read_source(__import__("main"))
+    check("a second --truly-background launch never shows the window",
+          "if lock is None and by_truly:" in main_src
+          and main_src.index("if lock is None and by_truly:")
+          < main_src.index("ask_running_copy_to_show"))
+
 
 def remote_checks(mw, state):
     """§11.10 — the Remote: the screen, the server, and the wire.
