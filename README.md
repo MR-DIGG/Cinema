@@ -15,6 +15,8 @@ credits and genres, then plays them with VLC.
 - **Library matching** scans your folders, works out what each file is, and
   fills in details from Wikidata and IMDb's public datasets.
 - **Runs quietly** from the system tray and starts with Windows.
+- **Truly** (Ian's offline assistant) can use Cinéma in the background:
+  see [Truly](#truly) below.
 - **Remote** lets another screen on your home network browse and play your
   library.
 
@@ -36,6 +38,31 @@ You also need:
   for reading resolution, HDR and running time from your files.
 
 A fresh build is made automatically every time the code changes.
+
+## Truly
+
+Cinéma opens a small door for **Truly**, Ian's assistant, on this PC only
+(`127.0.0.1:49770`, with a secret made on first run). On first run the built
+app writes `truly-connection.toml` into
+`Documents\Claude\Projects\Truly\connections\cinema\`, and Truly asks Ian to
+approve it.
+
+What Truly may do, and nothing else:
+
+| Command | What it does | Kind |
+|---|---|---|
+| `read_watch_log` | Reads the watch diary (Log page). Never writes it. | looks |
+| `list_watchlist` | Lists the watchlist. | looks |
+| `add_to_watchlist` | Adds a title from the library to the watchlist. | adds |
+| `remove_from_watchlist` | Takes a title off the watchlist. | removes |
+| `scan_library` / `probe_library` / `match_library` | Presses Scan, Probe or Match in Manage Data. | changes |
+
+When Truly changes something while Cinéma is open, a line along the bottom of
+the window says what she did. After a Scan, Probe or Match she ran, it asks
+you to **Refresh** rather than reloading the library under you. Truly can
+start Cinéma with `--truly-background` (tray icon only, no window) and close
+it again, but never closes a Cinéma you opened yourself. The code is in
+`app/truly.py`.
 
 ## For developers
 

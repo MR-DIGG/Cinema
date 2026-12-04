@@ -89,6 +89,10 @@ class MainWindow(QMainWindow):
         #: The Run entry's registration, handed in by the boot; the Startup
         #: screen's switch is answered through it.
         self.startup = None
+        #: Truly's door (``app/truly``) and the strip that says what she did.
+        #: Both ``None`` until the boot attaches them — a test never does.
+        self.truly = None
+        self.truly_strip = None
         #: The two shortcuts (``app/shortcut.py``), handed in by the boot;
         #: the Startup screen's second row is answered through it.
         self.shortcuts = None
@@ -1190,6 +1194,8 @@ class MainWindow(QMainWindow):
                       self._add_popup, self._person):
             if popup is not None and popup.isVisible():
                 popup.setGeometry(self.rect())
+        if self.truly_strip is not None and self.truly_strip.isVisible():
+            self.truly_strip.place()
         super().resizeEvent(event)
 
     def show_person(self, nconst: str):
@@ -1339,6 +1345,10 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------- manage data
     def open_manage_data(self):
+        """Show Window 4 (``manage_data`` builds it)."""
+        self.manage_data().present()
+
+    def manage_data(self):
         """Window 4, parented HERE and never to the settings window.
 
         §11.4.4: as a child of ``SettingsWindow`` it would be destroyed
@@ -1359,7 +1369,26 @@ class MainWindow(QMainWindow):
             # The main window is what joins them.
             self._manage_data_window.library_changed.connect(
                 self.on_library_changed)
-        self._manage_data_window.present()
+        return self._manage_data_window
+
+    # ------------------------------------------------------------ Truly
+    def set_truly(self, server):
+        """Attach Truly's server (``app/truly``).  What she changes is said
+        on a strip along the bottom of this window."""
+        from .truly import TrulyStrip
+        self.truly = server
+        self.truly_strip = TrulyStrip(self)
+        self.truly_strip.refresh_requested.connect(self.refresh_after_truly)
+        server.changed.connect(self.on_truly_changed)
+
+    def on_truly_changed(self, message: str, needs_refresh: bool):
+        if self.truly_strip is not None:
+            self.truly_strip.add(message, needs_refresh)
+
+    def refresh_after_truly(self):
+        """The strip's *Refresh*: re-read the library Truly's job rebuilt."""
+        if self.library is not None:
+            self.library.reload()
 
     # ------------------------------------------------- §11.10 the remote
     def on_remote_switched(self, enabled: bool):
@@ -1613,6 +1642,14 @@ class MainWindow(QMainWindow):
         the reload is a genuine re-open of a different file — which is exactly
         why ``Library`` never held the old one open.
         """
+        # A job Truly asked for does not reload the library under the
+        # person's feet: while the window is up, the strip asks first.
+        # Hidden in the tray there is nobody to ask, so it reloads now.
+        stage = self.truly.owns_pending_reload() if self.truly else ""
+        if stage and self.isVisible() and self.truly_strip is not None:
+            self.truly_strip.add("Truly's %s finished. Refresh to see the "
+                                 "changes." % stage.capitalize(), True)
+            return
         if self.library is not None:
             self.library.reload()
 
@@ -1668,6 +1705,11 @@ class MainWindow(QMainWindow):
         # connection, which is what a Cinéma that has quit looks like.
         try:
             self.remote_server.shutting_down()
+        except Exception:                            # pragma: no cover
+            pass
+        try:
+            if self.truly is not None:
+                self.truly.close()
         except Exception:                            # pragma: no cover
             pass
         # An independent window does not die with this one, and a hidden
