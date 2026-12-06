@@ -6,16 +6,18 @@ same file perfectly — on every video output, with Cinéma's controls hidden.
 A full audit found nothing Cinéma does during playback that VLC does not: it
 hands libVLC a window exactly as VLC.exe does.  What differs is the *name of
 the program*.  The NVIDIA driver ships a profile for ``vlc.exe`` that treats
-it as a video player; ``Cinema.exe`` has none, so it gets a game's defaults,
-and G-SYNC (variable refresh) slaves the whole screen's refresh rate to the
-film's 24 frames a second — choppy video and a choppy mouse together.
+it as a video player; ``Cinema.exe`` has none, so it gets the global 3D
+settings — and on Ian's PC the global *Vertical sync* is **Off**, so every
+frame libVLC presents is shown the instant it is ready, mid-scan: tearing.
 
 So Cinéma writes its own application profile, once, through NVAPI's driver
 settings (DRS) — the same thing NVIDIA Control Panel's *Program Settings*
 does, and the same calls Godot makes for its own exe:
 
-* **Monitor Technology / G-SYNC = Fixed Refresh** (``VRR_APP_OVERRIDE``)
-* **Vertical sync = On** (``VSYNCMODE``)
+* **Vertical sync = On** (``VSYNCMODE``) — what fixes it on Ian's PC,
+  whose global Vertical sync is Off
+* G-SYNC = Fixed Refresh (``VRR_APP_OVERRIDE``) — only where the screen has
+  variable refresh; skipped quietly elsewhere
 
 Everything here is best-effort and silent: no NVIDIA card, an old driver, or
 a write the driver refuses all leave the app exactly as it was.  The outcome
@@ -54,9 +56,13 @@ VRR_APP_OVERRIDE_FIXED_REFRESH = 4
 VSYNCMODE_ID = 0x00A879CF
 VSYNCMODE_FORCEON = 0x47814940
 
-#: The settings this profile holds, in order.
-SETTINGS = ((VRR_APP_OVERRIDE_ID, VRR_APP_OVERRIDE_FIXED_REFRESH),
-            (VSYNCMODE_ID, VSYNCMODE_FORCEON))
+#: The settings this profile holds, in order, and whether each is required.
+#: **V-Sync is the one that matters** (2026-12-06: Ian's global *Vertical
+#: sync* is Off, which the driver applies to Cinema.exe but, through its own
+#: profile, not to vlc.exe).  The G-SYNC override is a no-op on a screen
+#: without variable refresh and may be refused there, so it is optional.
+SETTINGS = ((VSYNCMODE_ID, VSYNCMODE_FORCEON, True),
+            (VRR_APP_OVERRIDE_ID, VRR_APP_OVERRIDE_FIXED_REFRESH, False))
 
 _OK = 0
 _INCOMPATIBLE_STRUCT_VERSION = -9
@@ -226,18 +232,23 @@ def ensure_profile(exe_path: str | None = None) -> str:
                 if status != _OK:
                     return "CreateApplication failed (%d)" % status
             changed = found != _OK
-            for setting_id, value in SETTINGS:
+            skipped = []
+            for setting_id, value, required in SETTINGS:
                 status, did = _set(api, session, profile, setting_id, value)
                 if status != _OK:
-                    return "SetSetting 0x%08X failed (%d)" % (setting_id,
-                                                              status)
+                    if required:
+                        return "SetSetting 0x%08X failed (%d)" % (setting_id,
+                                                                  status)
+                    skipped.append("0x%08X (%d)" % (setting_id, status))
+                    continue
                 changed = changed or did
+            note = (" (skipped %s)" % ", ".join(skipped)) if skipped else ""
             if not changed:
-                return "profile already in place for %s" % exe
+                return "profile already in place for %s%s" % (exe, note)
             status = api("DRS_SaveSettings", session)
             if status != _OK:
                 return "SaveSettings failed (%d)" % status
-            return "profile written for %s (Fixed Refresh, V-Sync on)" % exe
+            return "profile written for %s (V-Sync on)%s" % (exe, note)
         finally:
             api("DRS_DestroySession", session)
     except Exception as exc:                            # pragma: no cover
