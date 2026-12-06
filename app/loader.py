@@ -14,6 +14,30 @@ from . import backup as backup_module
 from . import preferences as preferences_module
 
 
+#: Put a file with this name beside ``Cinema.exe`` and libVLC writes a
+#: detailed log to ``VLC_LOG_FILE`` in the same folder: which output and
+#: decoder it picked, and every frame it shows late or drops.  Off unless the
+#: file is there — it is a diagnosis, made for the tearing hunt (2026-12-06).
+VLC_LOG_FLAG = "vlc-log-on.txt"
+VLC_LOG_FILE = "vlc-log.txt"
+
+
+def _with_debug_log(args):
+    try:
+        import os
+        import sys
+        if not getattr(sys, "frozen", False):
+            return args
+        folder = os.path.dirname(os.path.abspath(sys.executable))
+        if not os.path.exists(os.path.join(folder, VLC_LOG_FLAG)):
+            return args
+        args = [a for a in args if a != "--quiet"]
+        return args + ["--verbose=2", "--file-logging",
+                       "--logfile=" + os.path.join(folder, VLC_LOG_FILE)]
+    except Exception:
+        return args
+
+
 def make_vlc_instance(args):
     """``(instance, version, error)`` for one set of libVLC arguments.
 
@@ -23,6 +47,7 @@ def make_vlc_instance(args):
     Never raises — a bad argument is a sentence, and the app runs without a
     player exactly as it does when libVLC is not installed.
     """
+    args = _with_debug_log(list(args))
     try:
         import vlc  # type: ignore
         instance = vlc.Instance(*[str(a) for a in args])

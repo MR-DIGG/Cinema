@@ -82,7 +82,20 @@ PLAYBACK_SETTINGS = (
 #: watch asks for a snapshot once a second and libVLC announces every
 #: snapshot with its filename as an OSD message over the film, and
 #: ``--no-snapshot-preview``, the same call's thumbnail.
-BASE_VLC_ARGS = ("--no-xlib", "--quiet", "--no-osd", "--no-snapshot-preview")
+#:
+#: **``--no-ignore-config`` leads, 2026-12-06.**  VLC.exe passes it to itself
+#: (``bin/winvlc.c``) and so reads the user's own ``%APPDATA%\\vlc\\vlcrc``;
+#: libVLC on its own defaults to ``--ignore-config`` and reads nothing.  Ian
+#: saw tearing in Cinéma that the same file did not show in VLC, on every
+#: output and with the chrome hidden — the one setting-shaped difference left
+#: between the two is that VLC was playing with his settings and Cinéma with
+#: none (deinterlacing, decoder, output).  First, so that everything after it
+#: — the rows below, the share override — still wins over the file.
+#: ``--no-fullscreen`` and ``--no-video-title-show`` follow it because those
+#: are vlcrc keys that would fight the page (§18) if a user's file had them.
+BASE_VLC_ARGS = ("--no-ignore-config", "--no-xlib", "--quiet", "--no-osd",
+                 "--no-snapshot-preview", "--no-fullscreen",
+                 "--no-video-title-show")
 
 #: §18.18 — the player's **Share screen** row.  What the player is
 #: re-started with while a video is being shared over Discord (anything
