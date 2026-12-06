@@ -338,6 +338,15 @@ def main() -> int:
         app.exec()
         return 1
 
+    # A video player's NVIDIA driver profile for this exe (Fixed Refresh,
+    # V-Sync on) — the one thing VLC.exe has that Cinema.exe did not; see
+    # ``app/nvidia_profile``.  Background, silent, first copy only.
+    try:
+        from app import nvidia_profile
+        nvidia_profile.ensure_profile_in_background()
+    except Exception:                                 # noqa: BLE001
+        pass
+
     # Truly's secret and connection file.  A failure here costs only the
     # connection, never the app.
     truly_secret = None
