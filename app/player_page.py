@@ -85,10 +85,10 @@ import os
 import sys
 import tempfile
 
-from PySide6.QtCore import (QEvent, Qt, QPoint, QPointF, QRectF, QTimer,
-                            Signal)
+from PySide6.QtCore import (QEvent, Qt, QPoint, QPointF, QRect, QRectF,
+                            QTimer, Signal)
 from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient,
-                           QPainter, QPen)
+                           QPainter, QPen, QRegion)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import playback_timing, theme
@@ -542,6 +542,72 @@ class PlayerChrome(QWidget):
         #: The last ``_strip_window_decoration`` result — ``None`` until the
         #: first show.  The evidence a real-screen hairline is debugged from.
         self.decoration_report = None
+        #: The region last given to ``setMask`` — see ``apply_mask``.
+        self._mask_rects = None
+        self._mask_pending = False
+
+    # ------------------------------------------------------------ the mask
+    # **2026-12-06, the tearing.**  This window is a per-pixel-alpha layered
+    # window the size of the whole page.  While it is up, Windows' compositor
+    # has to blend EVERY video frame under it and cannot hand the film to the
+    # screen directly, and each repaint pushed the whole page-sized bitmap
+    # through ``UpdateLayeredWindow`` on the GUI thread.  On a 4K HDR film that
+    # is the tearing Ian saw and the mouse lag with it — the one thing VLC.exe,
+    # whose controls are not layered over the picture, never does.
+    #
+    # So the window is cut down to what it actually draws: the two scrims,
+    # every visible control and open flyout, and nothing in between.  The
+    # picture in the middle is no longer under a layered window at all.  The
+    # unplayable notice is drawn mid-page, so that state keeps the full rect.
+    def mask_rects(self):
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0 or self._page._notice:
+            return None
+        rects = [QRect(0, 0, w, min(h, theme.PLAYER_SCRIM_T)),
+                 QRect(0, max(0, h - theme.PLAYER_SCRIM_B), w,
+                       min(h, theme.PLAYER_SCRIM_B))]
+        for child in self.children():
+            if (isinstance(child, QWidget) and not child.isWindow()
+                    and not child.isHidden()):
+                rects.append(child.geometry())
+        return [(r.x(), r.y(), r.width(), r.height()) for r in rects]
+
+    def apply_mask(self):
+        self._mask_pending = False
+        rects = self.mask_rects()
+        if rects == self._mask_rects:
+            return
+        self._mask_rects = rects
+        if rects is None:
+            self.clearMask()
+            return
+        region = QRegion()
+        for r in rects:
+            region = region.united(QRegion(QRect(*r)))
+        self.setMask(region)
+
+    def schedule_mask(self):
+        """Coalesced: a flyout opening moves and shows several widgets in
+        one turn, and one ``SetWindowRgn`` for all of them is enough."""
+        if not self._mask_pending:
+            self._mask_pending = True
+            QTimer.singleShot(0, self.apply_mask)
+
+    def childEvent(self, event):
+        if event.type() == QEvent.ChildAdded and event.child().isWidgetType():
+            event.child().installEventFilter(self)
+        super().childEvent(event)
+
+    def eventFilter(self, obj, event):
+        if (event.type() in (QEvent.Show, QEvent.Hide, QEvent.Move,
+                             QEvent.Resize)
+                and obj.parent() is self):
+            self.schedule_mask()
+        return False
+
+    def resizeEvent(self, event):
+        self.schedule_mask()
+        super().resizeEvent(event)
 
     def showEvent(self, event):
         # Re-applied on EVERY show, not just the first: the attributes are held
@@ -565,6 +631,9 @@ class PlayerChrome(QWidget):
         return self.decoration_report
 
     def paintEvent(self, event):
+        # Cheap when nothing moved: ``apply_mask`` returns on an equal region.
+        # Catches a state change no child event announces (the notice).
+        self.schedule_mask()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         deep = QColor(theme.SURFACE_DEEP)
@@ -730,6 +799,9 @@ class PlayerPage(QWidget):
         self._finished = False       # this entry reached its end: no position
         self._stale = False          # the handle stopped answering: no position
         self._notice = ""            # the unplayable state's one sentence
+        #: What the chrome last showed from the poll — ``_on_poll`` repaints
+        #: only when this changes.
+        self._chrome_drawn = None
         #: §18.13 — which of the request's track choices this entry is still
         #: holding against the player, and how many polls are left to hold
         #: them.  Emptied by the budget running out or by the user choosing
@@ -1676,7 +1748,14 @@ class PlayerPage(QWidget):
         playing = bool(self._player.is_playing())
         self.play_button.set_playing(playing)
         self._end_roll_tick(playing)
-        self.chrome.update()
+        # Repaint only when the drawn text can have changed — the readout
+        # moves once a second, not four times — and never while hidden: each
+        # repaint of a layered window is a bitmap upload (2026-12-06).
+        drawn = (int(self._position_s), int(self._duration_s), playing,
+                 self._notice)
+        if not self.chrome.isHidden() and drawn != self._chrome_drawn:
+            self._chrome_drawn = drawn
+            self.chrome.update()
 
     def _apply_track_choices(self):
         """One poll's attempt at §18.13: for each choice still pending, find
@@ -2038,6 +2117,11 @@ class PlayerPage(QWidget):
         # first, above, so that the position never goes stale while the chrome
         # happens to be up.
         if not self.chrome.isHidden():
+            # Since the chrome is masked to its bands (2026-12-06) the middle
+            # of the picture is no longer the chrome's, so Qt may not see a
+            # move there; keep the chrome up the way a real event would.
+            if self.rect().contains(self.mapFromGlobal(pos)):
+                self._idle.start()
             return
         # **Only movement over the page counts.**  ``QCursor.pos()`` is the
         # whole desktop: without this, typing in another window on another
@@ -2053,6 +2137,7 @@ class PlayerPage(QWidget):
         # Placed BEFORE it is shown: a top-level that appears at a stale rect
         # and corrects itself a frame later is a visible jump (§18.11).
         self.sync_chrome_geometry()
+        self.chrome.apply_mask()
         self.chrome.show()
         self.chrome.raise_()
         self.unsetCursor()
