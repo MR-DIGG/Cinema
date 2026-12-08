@@ -1289,7 +1289,7 @@ class HomePage(QWidget):
             return True
         return position_s < CONTINUE_WATCHING_FILM_CEILING * runtime_s
 
-    def suggest_for_watchlist(self, text: str) -> tuple:
+    def suggest_for_watchlist(self, text: str, limit: int | None = None) -> tuple:
         """What ``ADD TITLE +``'s panel may offer — §9.12.
 
         **The Top 4 picker's scope, minus this page's own Adult rule.**
@@ -1306,7 +1306,7 @@ class HomePage(QWidget):
         """
         if self._library is None:
             return ()
-        offered = self._library.suggest_titles(text)
+        offered = self._library.suggest_titles(text, limit=limit)
         if self._tags is None:
             return offered
         return tuple(item for item in offered

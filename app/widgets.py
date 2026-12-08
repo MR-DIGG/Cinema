@@ -1516,8 +1516,21 @@ class TitleSuggestionMenu(FlyoutMenu):
     def __init__(self, width: int, parent=None):
         super().__init__((), width, parent)
         self._items = ()
+        # Never taller than ``SUGGEST_LIMIT`` rows, however much room is below.
+        self._max_h = theme.SUGGEST_PANEL_H
         # Click and Enter are the same commit, so they are the same signal.
         self.row_clicked.connect(self.suggestion_chosen)
+
+    def set_max_height(self, height: int):
+        """Clamp to ``SUGGEST_PANEL_H`` as well as to the room given.
+
+        Since 2026-12-08 the panel holds EVERY match, not the first eight, so a
+        page with plenty of room below would otherwise grow it to the floor.
+        Eight rows show; the rest scroll into view as the arrow keys reach them.
+        """
+        height = int(height)
+        super().set_max_height(min(height, theme.SUGGEST_PANEL_H) if height > 0
+                               else theme.SUGGEST_PANEL_H)
 
     # ----------------------------------------------------------------- rows
     def items(self) -> tuple:
@@ -1567,6 +1580,11 @@ class TitleSuggestionMenu(FlyoutMenu):
             return True
         if key == Qt.Key_Up:
             self.move_active_row(-1)
+            return True
+        if key in (Qt.Key_PageDown, Qt.Key_PageUp):
+            page = max(1, (self.height() - 2 * theme.MENU_PAD[1])
+                       // theme.MENU_ROW_H)
+            self.move_active_row(page if key == Qt.Key_PageDown else -page)
             return True
         if key in (Qt.Key_Return, Qt.Key_Enter):
             media_id = self.active_key()

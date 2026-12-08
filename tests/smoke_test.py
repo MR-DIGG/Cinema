@@ -2452,10 +2452,20 @@ def library_checks(mw, state):
     check("a suggestion is a RailItem, carrying the year the panel prints",
           named[0].year == 1950
           and named[0].wash_index == wash_index_for(named[0].media_id))
-    check("below SUGGEST_MIN_CHARS it offers nothing rather than everything",
-          lib.suggest_titles("F") == () and lib.suggest_titles("") == ())
-    check("it is capped at SUGGEST_LIMIT",
-          len(lib.suggest_titles("Fixture")) == theme.SUGGEST_LIMIT)
+    check("an empty query offers nothing rather than everything",
+          lib.suggest_titles("") == () and lib.suggest_titles(" . ") == ())
+    one = lib.suggest_titles("F")
+    check("one letter is enough to search (Ian, 2026-12-08)",
+          bool(one) and one[0].title_text.lower().startswith("f"))
+    check("every match comes back, not just the first SUGGEST_LIMIT",
+          len(lib.suggest_titles("Fixture")) > theme.SUGGEST_LIMIT)
+    by_year = lib.suggest_titles("1950")
+    check("the year is searchable on its own",
+          bool(by_year) and all(i.year == 1950 or "1950" in i.title_text
+                                for i in by_year))
+    check("and alongside the title",
+          [i.title_text for i in lib.suggest_titles("drama 01 1950")][:1]
+          == ["Fixture Drama 01"])
     check("and the cap is a cap, not the whole answer",
           len(lib.suggest_titles("Fixture", limit=3)) == 3)
     check("a prefix match outranks one that merely contains the text",
@@ -4071,9 +4081,10 @@ def watchlist_checks(mw, state):
 
     top = b.top()
     add.edit.setText("F")
-    check("one character opens nothing", not add.menu.isVisible())
+    check("one character opens the panel (Ian, 2026-12-08)",
+          add.menu.isVisible())
     add.edit.setText("Fixture")
-    check("two or more opens the panel", add.menu.isVisible())
+    check("a longer query keeps it open", add.menu.isVisible())
     check("it hangs below the BAR, over the scrim",
           add.menu.y() == round(b.bottom() + theme.SP_SM))
     check("it is the field's own width",
@@ -6073,8 +6084,25 @@ def profile_screen_checks(mw, sw, state):
     # hung at y 65, so it overflowed by 57 px.  ``SETTINGS_H`` 540 fits it whole
     # now, and asserting the old symptom would be asserting that the window is
     # still too short.  The clamp is real and is checked where it happens.
-    check("the panel fits the opening window whole and does not need to scroll",
-          panel.y() + panel.height() <= top4.height() and not panel.scrolls())
+    check("the panel fits the opening window and shows at most SUGGEST_LIMIT rows",
+          panel.y() + panel.height() <= top4.height()
+          and panel.height() <= theme.SUGGEST_PANEL_H)
+    # Past the eighth row: every match is in the panel, and the arrows reach
+    # all of them (Ian, 2026-12-08).
+    top4.search.edit.setText("")
+    top4.search.edit.setText("Fixture")
+    _n = len(panel.items())
+    check("a broad query puts more than SUGGEST_LIMIT titles in the panel",
+          _n > theme.SUGGEST_LIMIT and panel.scrolls())
+    for _ in range(_n + 2):
+        key(top4.search.edit, Qt.Key_Down)
+    check("Down walks past the eighth row to the very last match",
+          panel.active_row() == _n - 1
+          and panel.row_rect(_n - 1).bottom() <= panel.height())
+    key(top4.search.edit, Qt.Key_PageUp)
+    check("Page Up jumps back a panel's worth",
+          panel.active_row() == max(0, _n - 1 - theme.SUGGEST_LIMIT))
+    top4.search.edit.setText("Fixture Drama")
     _was = (top4.width(), top4.height())
     top4.resize(theme.SETTINGS_MIN_W, theme.SETTINGS_MIN_H)
     # Cleared first: ``setText`` with the string already in the field emits no
@@ -6098,8 +6126,8 @@ def profile_screen_checks(mw, sw, state):
     check("and Return with nothing to choose does nothing at all",
           [None if r is None else r.media_id for r in profile.top_4()] == before)
     top4.search.edit.setText("F")
-    check("one letter is below SUGGEST_MIN_CHARS and offers nothing",
-          not panel.isVisible())
+    check("one letter is enough to open the panel (Ian, 2026-12-08)",
+          panel.isVisible())
     top4.search.edit.setText("")
 
     # The four title lines fit BOTH window sizes.  theme.py cannot assert this
