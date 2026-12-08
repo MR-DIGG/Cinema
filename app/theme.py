@@ -775,19 +775,23 @@ READOUT_CAP = 2000                 # lines kept; oldest drop first.  Far past
 # picker's own field.  The panel invents nothing: it is a FlyoutMenu at
 # MENU_ROW_H rows and MENU_CHAMFER corners, and it takes the width of whichever
 # field it hangs from — so there is no SUGGEST_W here to disagree with SEARCH_W.
-SUGGEST_MIN_CHARS = 2      # one letter matches most of a library and ranks
-                           # nothing; the panel would open on every keystroke.
-                           # Counted on the NORMALISED query, not the typed
-                           # text: "E.T." is four characters and two letters,
-                           # and the old count let it through to a query that
-                           # could not have found it anyway
+SUGGEST_MIN_CHARS = 1      # Ian asked for search to start on the FIRST
+                           # letter (2026-12-08).  It used to be 2 because one
+                           # letter matches most of a library; that is now
+                           # fine, because the panel scrolls and the ladder
+                           # still puts titles that START with the letter
+                           # first.  Counted on the NORMALISED query, not the
+                           # typed text, so "." alone still offers nothing
 SUGGEST_WORD_MAX = 8       # words past this are dropped.  The search SQL grows
                            # three LIKE patterns per word, and dropping a tail
                            # can only ever WIDEN the result -- the safe
                            # direction for a panel that is thrown away on the
                            # next keystroke
-SUGGEST_LIMIT = 8          # rows asked for.  8 · MENU_ROW_H + padding = 372,
-                           # which clears Explore's band and still fits REF_H
+SUGGEST_LIMIT = 8          # rows SHOWN at once.  8 · MENU_ROW_H + padding =
+                           # 372, which clears Explore's band and still fits
+                           # REF_H.  It is no longer a cap on how many titles
+                           # come back: every match is in the panel, and the
+                           # arrow keys (or the wheel) scroll past row 8
 # The panel's own height, named once.  This sum was written out inline in the
 # assert below AND a third time in ``FlyoutMenu.height_for`` — and §8.19 needs
 # it to size a popup around the panel, which would have made four.  Naming it

@@ -14,7 +14,7 @@ magnifier and a bare ``QLineEdit`` on an 18 px line, with no container of its
 own and no underline of its own; the rule ``SP_SM`` below it is the underline,
 and it goes accent under the field's width while the field is hot.  It drops
 the same ``TitleSuggestionMenu`` both search bars drop, opens at
-``SUGGEST_MIN_CHARS`` 2, lights row 0, and commits one ``media_id``.
+``SUGGEST_MIN_CHARS`` 1, lights row 0, and commits one ``media_id``.
 
 **The popup is a BAR and the panel hangs below it.**  The first draft made this
 a 520 × 499 surface with the panel inside, and two things killed that: a

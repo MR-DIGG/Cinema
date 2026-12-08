@@ -1541,6 +1541,9 @@ class LogPage(QWidget):
         self.suggestions = TitleSuggestionMenu(theme.LOG_TITLE_FIELD_W, self)
         self.suggestions.suggestion_chosen.connect(self._on_suggestion)
         self.suggestions.hide()
+        # Arrows, Page Up/Down, Return and Escape go to the panel while it is
+        # open, exactly as in Explore's bar — the same ``handle_key``.
+        self.band.title_field.installEventFilter(self)
 
         self.sort_menu = FlyoutMenu(list(LOG_SORTS), theme.LOG_MENU_W_SORT, self)
         self.sort_menu.set_markable(True)
@@ -2043,6 +2046,13 @@ class LogPage(QWidget):
         # it opens the hole at the very top rather than covering what is there.
         self.ledger.set_band(-1, self.band.height())
         self._place_band()
+
+    def eventFilter(self, obj, event):
+        if (obj is self.band.title_field
+                and event.type() == event.Type.KeyPress
+                and self.suggestions.handle_key(event)):
+            return True
+        return super().eventFilter(obj, event)
 
     def _on_title_query(self, text: str):
         if self._library is None or len(text) < theme.SUGGEST_MIN_CHARS:

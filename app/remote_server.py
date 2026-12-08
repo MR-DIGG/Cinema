@@ -1085,11 +1085,13 @@ class _Api:
                 return {"items": [], "logged": []}
             if purpose == "explore":
                 query, *_rest = self._explore_query(q)
-                items = lib.suggest_titles(text, query)
+                items = lib.suggest_titles(text, query,
+                                           limit=theme.SUGGEST_LIMIT)
             elif purpose == "watchlist":
-                items = self.w.home_page.suggest_for_watchlist(text)
+                items = self.w.home_page.suggest_for_watchlist(
+                    text, limit=theme.SUGGEST_LIMIT)
             else:
-                items = lib.suggest_titles(text)
+                items = lib.suggest_titles(text, limit=theme.SUGGEST_LIMIT)
             logged = self.w.logged_ids()
             return {"items": [item_json(i) for i in items],
                     "logged": [i.media_id for i in items

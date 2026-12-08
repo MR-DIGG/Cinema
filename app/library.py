@@ -2789,8 +2789,21 @@ class Library(QObject):
     SUGGEST_TIERS = 7
 
     def suggest_titles(self, query_text: str, scope: LibraryQuery | None = None,
-                       limit: int = theme.SUGGEST_LIMIT) -> tuple:
+                       limit: int | None = None) -> tuple:
         """Owned titles matching ``query_text``, best first.  ``RailItem``s.
+
+        **Every match comes back unless ``limit`` says otherwise** (Ian,
+        2026-12-08).  The panel shows ``SUGGEST_LIMIT`` rows at a time and the
+        arrow keys scroll on past them, so capping the list here would make the
+        ninth-best match unreachable.  The remote screen still asks for a
+        short list, so it passes ``limit``.
+
+        **The year is searchable alongside the name** (Ian, 2026-12-08).  The
+        word tiers (3, 5 and 6) match against the name with the year appended,
+        so ``alien 1979`` finds *Alien*, ``1979`` lists that year's titles, and
+        ``197`` is a prefix of all of the 1970s.  The "starts with" tiers stay
+        on the name alone, so a title called *1917* still beats a film made in
+        1917.
 
         **The row shape is ``RailItem`` and not a type of its own.**  A
         suggestion is a title out of ``matched_title`` exactly like a tile is,
@@ -2859,18 +2872,22 @@ class Library(QObject):
             # nothing — see ``_has_search_names``.
             return self._suggest_by_substring(text, scope, limit)
 
-        params = {"key": key, "limit": max(0, int(limit))}
+        params = {"key": key, "limit": _sql_limit(limit)}
+        # The name with the year (and a series' end year) on the end: what the
+        # word tiers match, so a year can be one of the words.
+        hay = ("(s.search_name || COALESCE(' ' || t.year, '')"
+               " || COALESCE(' ' || t.end_year, ''))")
         gate, whole, prefix = [], [], []
         for n, word in enumerate(words):
             slot = "w%d" % n
             params[slot] = word
             # Padded on both sides, so "starts a word" is one pattern and does
             # not need a special case for the first word.
-            whole.append("' ' || s.search_name || ' ' LIKE '%% ' || :%s || ' %%'"
-                         % slot)
-            prefix.append("' ' || s.search_name || ' ' LIKE '%% ' || :%s || '%%'"
-                          % slot)
-            gate.append("s.search_name LIKE '%%' || :%s || '%%'" % slot)
+            whole.append("' ' || %s || ' ' LIKE '%% ' || :%s || ' %%'"
+                         % (hay, slot))
+            prefix.append("' ' || %s || ' ' LIKE '%% ' || :%s || '%%'"
+                          % (hay, slot))
+            gate.append("%s LIKE '%%' || :%s || '%%'" % (hay, slot))
 
         if scope is None:
             # **The seventh site ``_WHERE`` feeds, and the conditional one**
@@ -2940,7 +2957,7 @@ class Library(QObject):
         """
         params = {"prefix": _like_pattern(text) + "%",
                   "anywhere": "%" + _like_pattern(text) + "%",
-                  "limit": max(0, int(limit))}
+                  "limit": _sql_limit(limit)}
         if scope is None:
             where = "1"
         else:
@@ -2953,7 +2970,8 @@ class Library(QObject):
                FROM matched_title t
               WHERE (""" + where + """)
                 AND (t.sort_title LIKE :anywhere ESCAPE '\\'
-                  OR t.title_text LIKE :anywhere ESCAPE '\\')
+                  OR t.title_text LIKE :anywhere ESCAPE '\\'
+                  OR CAST(t.year AS TEXT) LIKE :anywhere ESCAPE '\\')
               ORDER BY suggest_rank, COALESCE(t.imdb_votes, 0) DESC,
                        t.sort_title
               LIMIT :limit""")
@@ -2961,6 +2979,11 @@ class Library(QObject):
 
 
 # =========================================================== small helpers
+
+def _sql_limit(limit) -> int:
+    """``None`` is "every row", which SQLite spells ``LIMIT -1``."""
+    return -1 if limit is None else max(0, int(limit))
+
 
 def _like_pattern(text: str) -> str:
     """User text as a LIKE operand, with the wildcards taken out of it.
