@@ -338,6 +338,15 @@ def main() -> int:
         app.exec()
         return 1
 
+    # Vertical sync On for Cinema.exe in the NVIDIA driver, checked on every
+    # start (Ian kept finding it switched off; without it playback tears) —
+    # see ``app/nvidia_profile``.  Background, silent, writes only if needed.
+    try:
+        from app import nvidia_profile
+        nvidia_profile.ensure_profile_in_background()
+    except Exception:                                 # noqa: BLE001
+        pass
+
     # Truly's secret and connection file.  A failure here costs only the
     # connection, never the app.
     truly_secret = None
