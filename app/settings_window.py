@@ -384,7 +384,7 @@ class Top4SlotButton(FacetButton):
     nothing inside: the only glyph that would fit a 22 × 14 mark is three dots,
     and "more" is what an empty hexagon on a hovered line already says.
 
-    Drawn at ``TOP4_SLOT_HEX``; hit-tested at ``HIT_MIN``, like ``BackButton``.
+    A ``HIT_MIN`` widget that is only the ``TOP4_SLOT_HEX`` hexagon to the mouse.
     """
 
     def __init__(self, rank: int, parent=None):
@@ -398,6 +398,9 @@ class Top4SlotButton(FacetButton):
         w, h = theme.TOP4_SLOT_HEX
         return QRectF((self.width() - w) / 2.0, (self.height() - h) / 2.0, w, h)
 
+    def click_shapes(self):
+        return (hexagon(self.hex_rect(), theme.TOP4_SLOT_HEX_NOTCH),)
+
     def paint_body(self, p: QPainter):
         r = self.hex_rect()
         inset = self.body_inset()
@@ -406,8 +409,8 @@ class Top4SlotButton(FacetButton):
         p.drawPolygon(hexagon(r, theme.TOP4_SLOT_HEX_NOTCH, inset))
         if self.hasFocus():
             p.setPen(QPen(QColor(theme.ACCENT_BASE), theme.FOCUS_RING_W))
-            p.drawPolygon(hexagon(r.adjusted(-3, -3, 3, 3),
-                                  theme.TOP4_SLOT_HEX_NOTCH + 1.5))
+            p.drawPolygon(hexagon(r, theme.TOP4_SLOT_HEX_NOTCH - 1.5,
+                                  inset + 3))
 
 
 class Top4SlotMenu(FlyoutMenu):

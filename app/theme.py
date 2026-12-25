@@ -187,7 +187,9 @@ SHAPE_NAV = 56         # a header hexagon across its SHORT axis: Filter, Hide an
 SHAPE_ENTRY = 60       # settings diamond
 SHAPE_HERO = 272       # resume hero diamond
 
-HIT_MIN = SHAPE_ICON   # nothing interactive may be smaller
+HIT_MIN = SHAPE_ICON   # the floor for a control with no drawn outline.  One
+                       # that has an outline is clickable exactly inside it,
+                       # however small (Ian, 2026-12-25; LAYOUT.md §6)
 
 HEX_NOTCH = 20         # how far the hexagon's point cuts in, each end
 HEX_PAD_H = 30         # padding inside a hexagon pill, along its long axis

@@ -147,9 +147,8 @@ class PageTab(FacetButton):
         return QRectF(inset, -theme.HEX_NOTCH, self.width() - 2 * inset,
                       self.height() + theme.HEX_NOTCH - inset)
 
-    def hitButton(self, pos):
-        return hexagon_v(self.shape_rect()).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (hexagon_v(self.shape_rect()),)
 
     def paint_body(self, p: QPainter):
         inset = self.body_inset()
@@ -570,9 +569,8 @@ class ResumeHero(FacetButton):
             self.still_view = view
             self.update()
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())
@@ -627,9 +625,8 @@ class AddDiamondButton(FacetButton):
         self.setToolTip("Add to watchlist")
         self.setAccessibleName("Add to watchlist")
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())

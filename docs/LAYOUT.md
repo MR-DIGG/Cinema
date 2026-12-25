@@ -2045,16 +2045,35 @@ padding. And `diamond(rect, inset)` insets the four vertices along the axes, whi
 shape by slightly more than `inset` measured perpendicular to its edges; at the 1–5 px insets
 used here that is invisible and the arithmetic stays readable.
 
+### Clickable exactly where it is drawn — Ian, 2026-12-25
+
+**A shaped control does not exist outside its outline.** `FacetButton.click_shapes()` names the
+drawn polygons and `fit_to_shape()` masks the widget to them, so beside a diamond there is no
+hover, no hand cursor, no focus and no press — the pointer is over whatever is behind. Until
+then each class overrode `hitButton()`, which stops only the *press*: Qt went on hovering and
+focusing the whole rectangle, so a click beside a diamond lit it without pressing it.
+
+- **This overrules `HIT_MIN` for anything with an outline.** The small marks that were drawn
+  small and hit at 44 (`FormatBubble`, `SpinDiamond`, `WritingToggle`, `Top4SlotButton`,
+  `EntryRating`, `SwitchSlot`) now answer on the drawn shape alone. `SwitchSlot`'s two printed
+  labels count as part of it. `HIT_MIN` still sizes their widgets, and still governs controls
+  with no outline (`BackButton`, rows).
+- **A mask clips painting too.** Anything drawn has to fall inside `click_shapes()`, which is
+  why focus rings go inside the shape and why the Home button's scrim is a sibling widget.
+- `SourceToggle` is the exception: its labels are painted outside its diamonds, so it hit-tests
+  by polygon, is `TabFocus`, and takes focus itself only when a press lands on a diamond.
+
 ### The home button — `app/widgets.py :: HomeButton`
 
 Explore's bottom-right corner action, and the settings button's sibling under §9.6's rule
 that **the bottom-right corner holds each page's primary navigation action**. Same 60 px
 diamond, same states, same `FacetButton` base. Two things are its own.
 
-**It paints its own scrim.** The button floats over the results, so without a page-coloured
+**It brings its own scrim.** The button floats over the results, so without a page-coloured
 radial falloff underneath it collides with whatever tile happens to be behind it. The widget
-is `HOME_SCRIM` 132 square with the diamond centred inside; `hitButton()` tests the diamond
-only, so the scrim decorates without swallowing clicks meant for the tiles it covers. The
+is `HOME_SCRIM` 132 square with the diamond centred inside and masked to it; the scrim is a
+sibling, `_HomeScrim`, that the button keeps directly beneath itself and that the mouse passes
+through, so it never swallows clicks meant for the tiles it covers. The
 falloff needs five gradient stops — a two-stop ramp leaves a visible disc edge, which is the
 collision it exists to prevent.
 
@@ -3356,7 +3375,7 @@ accent objects in one panel and neither reads as primary.
 Notch **8**, not `HEX_NOTCH` 20: twenty is a `FILTER_W` 168 pill's number and would swallow a
 22 px shape whole, the same correction `SET_SHEET_CHAMFER` and `HOME_GLYPH` already record.
 
-**Painted 22, hit-tested 44.** The box runs y 73 → 117, which clears the meta line's foot at 64
+**Painted 22 in a 44 widget, clickable on the 22 (§6).** The box runs y 73 → 117, which clears the meta line's foot at 64
 and the action row's head at 132 — **that clearance is why the bubbles row sits at 84 and not
 somewhere else.** The row can hold a `HIT_MIN` control without spending `HIT_MIN` of height.
 
@@ -4646,9 +4665,8 @@ features must not share a word.
 **A diamond with a die's three pips straight across it.** A die's three face is three pips on
 a diagonal; on a square stood on its point that diagonal is horizontal, so the §4 shape *is* the
 die and nothing has to be invented. The pips are diamonds too — the chip spent the one circle.
-**Drawn at `SEEALL_SPIN_D` 26 and hit at `HIT_MIN` 44:** a 44 diamond in an 18 px head would
-out-shout the name. The widget is raised over the grid because its 44 box reaches a few px past
-`RAIL_HEAD_GAP`, and the diamond's lower point should win there, not a tile. Not in `_GLYPHS` —
+**Drawn at `SEEALL_SPIN_D` 26 in a `HIT_MIN` 44 widget, clickable on the 26 (§6):** a 44 diamond in an 18 px head would
+out-shout the name. Not in `_GLYPHS` —
 one caller, the bin's rule.
 
 **It visits every tile, in reading order, from the first.** That is what makes it read as a
@@ -9239,7 +9257,7 @@ Neither is a window.
 | Tile row | `TileRow` | `tiles.py` | `tile_clicked(int)` (㉝) · `highlight_opened` (㉜ ㊸) · `geometry_changed` (㉛ ㊷) · `action_clicked` (㊶) | ✅ |
 | Highlight panel | `HighlightPanel` | `tiles.py` | `watch_requested(str, object)` · `start_over_requested(str, object)` · `watchlist_toggled(str)` · `person_requested(str)` (P28–P31) | ✅ — §9.7 |
 | Still strip | `StillStrip` | `tiles.py` | `still_selected(int)` *(panel-local)* | ✅ — one widget hit-testing five 56 × 44 columns, like `SourceToggle`, painting real cut frames through `stills.paint_still`. `add_still` appends one slot at a time, so the picture appears with the first and the bar fills in behind it (§9.7) |
-| Format bubble | `FormatBubble` | `tiles.py` | `clicked` | ✅ — 22 px painted, `HIT_MIN` hit-tested, notch 8; selection is the `active` look, never `accent` (§9.7) |
+| Format bubble | `FormatBubble` | `tiles.py` | `clicked` | ✅ — 22 px painted and clickable, notch 8; selection is the `active` look, never `accent` (§9.7) |
 | Credit row | `CreditRow` | `tiles.py` | `activated(str)` — an `nconst` | ✅ — a **row**, not a `TextAction`: hover ground, underline on hover only. 🔲 every row but Language |
 | Watchlist diamond | `WatchlistDiamond` | `tiles.py` | `clicked` | ✅ — a **toggle**, which is why it is not `AddDiamondButton` (§16.9) |
 | Modify mark | `ModifyMark` | `tiles.py` | `clicked` | ✅ — a 14 px `MARK_SIZE` diamond in a 44 box, no surface until hovered; filled when the title carries a claim (§9.7) |
@@ -10528,7 +10546,7 @@ the shape of nothing.
 | `LOG_LEDGER_TAIL_H` | 40 = `SP_PAGE` | Slack at the **end** of the scroll range only, so the last row and the rule closing the table are inside the frame rather than on it. Not padding: mid-scroll the sixteenth row still clips |
 | `LOG_MARK_ROW` · `LOG_STAR` | 22 · (10, 14) | The row's enjoyment silhouette and its rating run. `EntryRating`'s size argument carries the band's 26 |
 | `LOG_BAND_H` · `LOG_BAND_OPEN_H` · `LOG_BAND_NEW_H` | 264 · 396 · 352 | All three integer multiples of `LOG_ROW_H` (6, 9 and 8), which is what keeps every row and quire rule below the band on the grid. `HIGHLIGHT_H` 220 = 5 × 44 is the same idea. The create band is the tall one because it carries the title line no row is there to carry |
-| `LOG_WRITING_TOGGLE` · `LOG_TOGGLE_HIT` | 26 · `HIT_MIN` 44 | The pentagon and its hit box. Drawn small and hit large, `FormatBubble`'s own arrangement |
+| `LOG_WRITING_TOGGLE` · `LOG_TOGGLE_HIT` | 26 · `HIT_MIN` 44 | The pentagon and the widget it is centred in. Clickable on the pentagon only (§6) |
 | `LOG_NOD_ROW` | `g` for `_nod()` in a row | Not a new mark — the popup's own glyph size argument, so the row and the segment cannot draw the nod differently |
 | `LOG_MANUAL_TAG` · `LOG_YEAR_W` | (96, 26) · 100 | The accent tag on the create band's title line, and the year field beside it. Four digits at `T_BODY` plus the hairline's reach |
 | `LOG_LANE_PITCH` · `LOG_LANE_X` | 80 · (66, 122, 296, 386, 430) | Five offsets shared by three lanes, so the editor reads as one control learned once. `RESUME_STACK`'s precedent |

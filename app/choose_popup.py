@@ -340,9 +340,8 @@ class SwitchSlot(FacetButton):
         self.setCheckable(True)
         self.setAccessibleName(label)
         w, h = theme.CHOOSE_SLOT
-        # The widget is the slot PLUS its two labels, so the hit target is the
-        # whole column: a 22 px tall switch is well under HIT_MIN 44 and would
-        # be illegal on its own (§4).
+        # The widget is the slot PLUS its two labels, and those three are the
+        # hit target: the ground beside them is not (``click_shapes``).
         self.setFixedSize(max(w, theme.CHOOSE_SLOT_PITCH - theme.SP_M),
                           theme.T_MICRO.px + theme.SP_XS + h
                           + theme.SP_XS + theme.T_MICRO.px)
@@ -359,6 +358,7 @@ class SwitchSlot(FacetButton):
     def set_cost(self, cost: int):
         if self._cost != int(cost):
             self._cost = int(cost)
+            self.fit_to_shape()
             self.update()
 
     def set_rescue(self, on: bool):
@@ -367,6 +367,7 @@ class SwitchSlot(FacetButton):
         and the whole slot turns ``DESTRUCTIVE_BASE``."""
         if self._rescue != bool(on):
             self._rescue = bool(on)
+            self.fit_to_shape()
             self.update()
 
     def cost_text(self) -> str:
@@ -376,6 +377,19 @@ class SwitchSlot(FacetButton):
         w, h = theme.CHOOSE_SLOT
         return QRectF((self.width() - w) / 2.0,
                       theme.T_MICRO.px + theme.SP_XS, w, h)
+
+    def click_shapes(self):
+        """The notched slot, with its name above and its cost below as drawn."""
+        r = self._slot_rect()
+        b = theme.BORDER_W                  # drawn on the edge, not inside it
+
+        def words(text, top, bottom):
+            w = text_width(text, theme.T_MICRO) + 2 * theme.T_MICRO.tracking
+            return QPolygonF(QRectF((self.width() - w) / 2.0, top,
+                                    w, bottom - top))
+        return (words(self._label, 0, r.top()),
+                _notched(r.adjusted(-b, -b, b, b), theme.CHOOSE_SLOT_NOTCH),
+                words(self.cost_text(), r.bottom(), self.height()))
 
     def paint_body(self, p: QPainter):
         r = self._slot_rect()
@@ -1055,6 +1069,10 @@ class _Trigger(FacetButton):
         super().__init__(parent)
         self.setFixedSize(*theme.CHOOSE_TRIGGER)
         self.setAccessibleName("Choose")
+
+    def click_shapes(self):
+        # Out to the border's outer edge: this one is drawn without an inset.
+        return (hexagon(QRectF(self.rect()), inset=-theme.BORDER_W),)
 
     def paintEvent(self, event):
         p = QPainter(self)

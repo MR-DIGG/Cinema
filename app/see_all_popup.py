@@ -105,9 +105,8 @@ class SpinDiamond(FacetButton):
         d = theme.SEEALL_SPIN_D
         return QRectF((self.width() - d) / 2.0, (self.height() - d) / 2.0, d, d)
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(self.face_rect()),)
 
     def paint_body(self, p: QPainter):
         box = self.face_rect()
@@ -122,9 +121,9 @@ class SpinDiamond(FacetButton):
         if self.hasFocus():
             p.setPen(QPen(QColor(theme.ACCENT_BASE), theme.FOCUS_RING_W))
             p.setBrush(Qt.NoBrush)
-            # Outside the face rather than inside it: at 26 px an inner ring
-            # would crowd the pips, and the 44 box has the room.
-            p.drawPolygon(diamond(box, inset - 3))
+            # Inside the face, just clear of the pips: the widget is masked to
+            # the face, so a ring outside it would be cut away.
+            p.drawPolygon(diamond(box, inset + theme.BORDER_W + 1))
         # Disabled drops to the track tint, IconDiamondButton's rule: the
         # control is still there in remove mode, it just is not what a press
         # does right now.
