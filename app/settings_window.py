@@ -644,6 +644,7 @@ class AccountScreen(Screen):
     """
 
     top4_requested = Signal()
+    totals_requested = Signal()
     name_committed = Signal(str)
 
     def __init__(self, parent=None):
@@ -652,6 +653,8 @@ class AccountScreen(Screen):
         self.name_field.name_committed.connect(self.name_committed)
         self.top4_row = SettingsRow("Top 4", SettingsRow.SCREEN, self)
         self.top4_row.clicked.connect(self.top4_requested)
+        self.totals_row = SettingsRow("Watch Totals", SettingsRow.SCREEN, self)
+        self.totals_row.clicked.connect(self.totals_requested)
         self._account_id = ""
 
     def account_id(self) -> str:
@@ -662,6 +665,9 @@ class AccountScreen(Screen):
         self._account_id = account_id
         self.name_field.set_name(account_name)
         self.update()
+
+    def nav_rows(self):
+        return (self.top4_row, self.totals_row)
 
     def name_top(self) -> float:
         return self.body_top() + theme.T_MICRO.px + theme.SP_S
@@ -675,18 +681,75 @@ class AccountScreen(Screen):
         c = self.content_rect()
         self.name_field.setFixedWidth(round(c.width()))
         self.name_field.move(round(c.left()), round(self.name_top()))
-        self.top4_row.setFixedWidth(round(c.width()))
-        self.top4_row.move(round(c.left()), round(self.row_top()))
+        self.stack_rows(self.nav_rows(), self.row_top())
 
     def paint_extra(self, p: QPainter, c: QRectF):
         draw_text(p, QRectF(c.left(), self.body_top(), c.width(),
                             theme.T_MICRO.px),
                   "Account %s" % self._account_id, theme.T_MICRO,
                   theme.TEXT_SECONDARY)
-        # One hairline above the row, separating it from the name block.
+        self.paint_row_rules(p, self.nav_rows(), self.row_top())
+        # One hairline above the rows, separating them from the name block.
         p.fillRect(QRectF(c.left(), self.row_top() - theme.RULE_W,
                           c.width(), theme.RULE_W),
                    QColor(*theme.LINE_CONTROL_RGBA))
+
+
+class WatchTotalsScreen(Screen):
+    """Watches per year, §17.13 — text on the page, newest year first.
+
+    Two screens down on purpose: asked for as something kept "in the back",
+    and taken off the Log page when it was tried there.  Nothing on it can be
+    pressed or edited, so the rows are painted rather than built.
+
+    A dash is a figure nobody recorded, which is not the same as nought.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__("Watch Totals", parent)
+        self._log = None
+        self._account_id = ""
+
+    def set_user_log(self, log, account_id: str = ""):
+        if log is not self._log:
+            if self._log is not None:
+                self._log.log_changed.disconnect(self.update)
+            if log is not None:
+                log.log_changed.connect(self.update)
+        self._log = log
+        self._account_id = str(account_id)
+        self.update()
+
+    def lines(self) -> list:
+        """``(year, watches, first-time)`` as they are printed."""
+        if self._log is None or not self._account_id:
+            return []
+
+        def figure(n):
+            return "—" if n is None else "{:,}".format(n)
+
+        return [(str(t.year), figure(t.watches), figure(t.new_entries))
+                for t in self._log.year_totals(self._account_id)]
+
+    def paint_extra(self, p: QPainter, c: QRectF):
+        col = c.width() / 3.0
+        line_h = theme.T_BODY.px + theme.SP_M
+
+        def row(y, cells, role, colours):
+            for i, (text, colour) in enumerate(zip(cells, colours)):
+                draw_text(p, QRectF(c.left() + i * col, y, col, line_h), text,
+                          role, colour, Qt.AlignVCenter
+                          | (Qt.AlignRight if i else Qt.AlignLeft))
+
+        y = self.body_top()
+        row(y, ("Year", "Watches", "First time"), theme.T_MICRO,
+            (theme.TEXT_SECONDARY,) * 3)
+        for cells in self.lines():
+            y += line_h
+            if y + line_h > c.bottom():
+                break
+            row(y, cells, theme.T_BODY,
+                (theme.TEXT_PRIMARY, theme.TEXT_PRIMARY, theme.TEXT_SECONDARY))
 
 
 # =========================================================== 3. swap account
@@ -1923,7 +1986,8 @@ class SettingsWindow(QWidget):
     and Swap Acc, which changes every screen at once, needs no code of its own.
     """
 
-    ROOT, ACCOUNT, SWAP, TOP4, PLAYBACK, REMOTE, STARTUP = 0, 1, 2, 3, 4, 5, 6
+    (ROOT, ACCOUNT, SWAP, TOP4, PLAYBACK, REMOTE, STARTUP,
+     TOTALS) = range(8)
 
     manage_data_requested = Signal()
     close_app_requested = Signal()
@@ -1981,10 +2045,11 @@ class SettingsWindow(QWidget):
         self.playback_screen = PlaybackScreen(self)
         self.remote_screen = RemoteScreen(self)
         self.startup_screen = StartupScreen(self)
+        self.totals_screen = WatchTotalsScreen(self)
         for screen in (self.root_screen, self.account_screen,
                        self.swap_screen, self.top4_screen,
                        self.playback_screen, self.remote_screen,
-                       self.startup_screen):
+                       self.startup_screen, self.totals_screen):
             self.pages.addWidget(screen)
         # §11.9.  A window built by hand gets an unloaded store, for the
         # profile's reason above: the screen behaves, and writes go nowhere
@@ -2023,6 +2088,8 @@ class SettingsWindow(QWidget):
         self.account_screen.back_requested.connect(self.show_root)
         self.swap_screen.back_requested.connect(self.show_root)
         self.top4_screen.back_requested.connect(self.show_account)
+        self.account_screen.totals_requested.connect(self.show_totals)
+        self.totals_screen.back_requested.connect(self.show_account)
 
         # Built once and hidden rather than created per press: it is a reusable
         # control because account deletion (§11.3) will want it too.
@@ -2076,15 +2143,17 @@ class SettingsWindow(QWidget):
         self._push_log_to_picker()
 
     def _push_log_to_picker(self):
-        """Hand the picker the log and the id of the account it belongs to.
+        """Hand the picker, and the yearly totals, the log and the id of the
+        account it belongs to.
 
         Re-pushed on every ``profile_changed`` rather than passed once, because
         a swap changes whose log it is without the log itself changing — the
         same distinction §17.2 makes for the Log page, one window out.
         """
-        self.top4_screen.set_user_log(
-            self.user_log,
-            self.profile.live_account_id() if self.profile is not None else "")
+        account = (self.profile.live_account_id()
+                   if self.profile is not None else "")
+        self.top4_screen.set_user_log(self.user_log, account)
+        self.totals_screen.set_user_log(self.user_log, account)
 
     # ----------------------------------------------------------------- profile
     def refresh_from_profile(self):
@@ -2289,6 +2358,10 @@ class SettingsWindow(QWidget):
 
     def show_top4(self):
         self.pages.setCurrentIndex(self.TOP4)
+        self.pages.currentWidget().setFocus()
+
+    def show_totals(self):
+        self.pages.setCurrentIndex(self.TOTALS)
         self.pages.currentWidget().setFocus()
 
     def show_playback(self):

@@ -20,7 +20,7 @@ rebuilds that file; nothing rebuilds a review.  ``user_tag.db`` already pays
 the same price for the same reason and cites this module for it — these are
 the two files in the folder that earn it.
 
-**There is no date anywhere in this file, and that is the design.**
+**No entry carries a date, and that is the design.**
 ``log_index`` — 1, 2, 3… per account, allocated once and **never reused** — is
 the record of the order things were logged in, and it is the only one.  Asked
 directly, the user settled it: *no published date, no record of one, an index
@@ -28,6 +28,15 @@ number starting at 1 instead*.  Everything downstream follows: "newest" means
 the highest ``log_index``, an entry's only citable address is ``#1204``, and
 the scrub spine's history lane in §17.7 is a picture of index position because
 there is nothing else a chronology could be made of.
+
+**Two side tables know about time, and neither touches an entry** (added on
+request 2026-12-25).  ``log_change`` is the modified log: when the log was
+changed and what kind of change it was, append-only, never shown.
+``log_tally`` is the yearly count: a new entry or a raised ``watch_count`` adds
+to the calendar year it happened in, holding the year and nothing finer.  They
+are separate because they answer a removal differently — a deleted review stays
+in the modified log and comes **off** the tally.  Both are written in the same
+transaction as the edit they describe, so neither can drift from the entries.
 
 **A stored counter, not ``MAX(log_index) + 1``.**  Delete the newest entry and
 MAX+1 hands its number to the next one, so two different films will have been
@@ -96,7 +105,9 @@ year instead.  Three decisions hang off it:
 from __future__ import annotations
 
 import sqlite3
+import time
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
@@ -127,6 +138,12 @@ WATCH_COUNT_MIN = 1
 #: collide with an IMDb ``tt`` id.  **Not the source of ``is_manual``** — see
 #: the module docstring.
 MANUAL_PREFIX = "manual-"
+
+#: Two edits this close together are one act.  Prose is saved 800 ms after every
+#: pause, so without this one review would be fifty rows of ``log_change``; and
+#: a − taken back with a + inside it restores the tally rather than counting a
+#: watch that never happened.
+SAME_EDIT_S = 10 * 60
 
 #: The columns ``_set_field`` will write.  Derived from the dataclass rather
 #: than typed twice, so a renamed field cannot leave a stale string behind.
@@ -171,6 +188,42 @@ CREATE INDEX IF NOT EXISTS log_entry_watches
 CREATE TABLE IF NOT EXISTS log_account (
     account_id      TEXT PRIMARY KEY,
     next_log_index  INTEGER NOT NULL DEFAULT 1
+) WITHOUT ROWID;
+
+-- The modified log.  Append-only: a deleted entry's history stays.
+CREATE TABLE IF NOT EXISTS log_change (
+    change_id    INTEGER PRIMARY KEY,
+    changed_at   TEXT    NOT NULL,              -- local ISO time, with offset
+    account_id   TEXT    NOT NULL,
+    log_index    INTEGER NOT NULL,              -- survives an attach; media_id
+                                                --   does not
+    media_title  TEXT    NOT NULL DEFAULT '',
+    what         TEXT    NOT NULL,              -- 'added', 'deleted',
+                                                --   'attached', or a column
+    old_value    TEXT,                          -- never the prose itself
+    new_value    TEXT
+);
+
+-- Watches counted toward each calendar year, per entry, so removing an entry
+-- can take back exactly what it added.
+CREATE TABLE IF NOT EXISTS log_tally (
+    account_id  TEXT    NOT NULL,
+    log_index   INTEGER NOT NULL,
+    year        INTEGER NOT NULL,
+    watches     INTEGER NOT NULL,
+    is_new      INTEGER NOT NULL DEFAULT 0,     -- 1 = first logged this year
+    PRIMARY KEY (account_id, log_index, year)
+) WITHOUT ROWID;
+
+-- Totals from before the app counted, added to the tally when read.  The app
+-- never writes this table; nothing can be taken back off it.  NULL = that
+-- figure was never recorded, which the screen shows as a dash and not nought.
+CREATE TABLE IF NOT EXISTS log_year_start (
+    account_id   TEXT    NOT NULL,
+    year         INTEGER NOT NULL,
+    watches      INTEGER,
+    new_entries  INTEGER,
+    PRIMARY KEY (account_id, year)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS log_meta ( schema_version INTEGER NOT NULL );
@@ -266,6 +319,16 @@ def _entry_from_row(row) -> LogEntry:
     )
 
 
+@dataclass(frozen=True)
+class YearTotal:
+    """One calendar year of the tally.  ``watches`` includes the new entries;
+    ``None`` is a figure from before the app counted that nobody recorded."""
+
+    year: int
+    watches: int | None
+    new_entries: int | None
+
+
 # =================================================================== the log
 
 class UserLog(QObject):
@@ -299,6 +362,13 @@ class UserLog(QObject):
         self._entries: dict = {}
         #: ``account_id`` → the next ordinal this account will hand out.
         self._next: dict = {}
+        #: ``account_id`` → ``YearTotal``s, newest year first.
+        self._years: dict = {}
+        #: ``(account_id, log_index)`` → when a lowered count last took watches
+        #: off the tally, and the years they came from (0 = never counted).
+        self._taken_back: dict = {}
+        #: The clock, as a seam: a test has to be able to cross New Year.
+        self._now = datetime.now
 
     # ------------------------------------------------------------------ paths
     def db_path(self) -> Path:
@@ -330,6 +400,8 @@ class UserLog(QObject):
         self._error = ""
         self._entries = {}
         self._next = {}
+        self._years = {}
+        self._taken_back = {}
         try:
             path = self.db_path()
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -407,8 +479,10 @@ class UserLog(QObject):
             highest = max((e.log_index for e in rows.values()), default=0)
             if nxt.get(account_id, 1) <= highest:
                 nxt[account_id] = highest + 1
+        years = self._read_years(con)
         self._entries = entries
         self._next = nxt
+        self._years = years
         if dropped:
             # Recorded rather than silent, even though §2 has nowhere to show
             # it yet.  A number here is the difference between "the file is
@@ -566,9 +640,142 @@ class UserLog(QObject):
         rows.sort(key=lambda e: (-int(e.star_halves), -int(e.log_index)))
         return tuple(e.media_id for e in rows)
 
+    def current_year(self) -> int:
+        return self._now().year
+
+    def year_totals(self, account_id: str) -> tuple:
+        """The yearly tally, newest year first, and always this year.
+
+        This year is there at nought from the first of January, before
+        anything has been logged in it.
+        """
+        totals = self._years.get(str(account_id), ())
+        this_year = self.current_year()
+        if not any(t.year == this_year for t in totals):
+            totals = tuple(sorted((*totals, YearTotal(this_year, 0, 0)),
+                                  key=lambda t: -t.year))
+        return totals
+
+    # -------------------------------------------- the modified log, the tally
+    #
+    # Every method here takes the caller's connection and runs inside its
+    # transaction: the edit, its record and its count land together or not at
+    # all.
+
+    @staticmethod
+    def _read_years(con) -> dict:
+        out: dict = {}
+        for row in con.execute(
+                "SELECT account_id, year, SUM(watches) AS watches,"
+                " SUM(new_entries) AS new_entries FROM ("
+                "  SELECT account_id, year, watches, is_new AS new_entries"
+                "  FROM log_tally UNION ALL"
+                "  SELECT account_id, year, watches, new_entries"
+                "  FROM log_year_start)"
+                " GROUP BY account_id, year ORDER BY year DESC"):
+            out.setdefault(str(row["account_id"]), []).append(YearTotal(
+                int(row["year"]), row["watches"], row["new_entries"]))
+        return {account: tuple(totals) for account, totals in out.items()}
+
+    def _record_change(self, con, entry: LogEntry, what: str,
+                       old=None, new=None) -> None:
+        now = self._now().astimezone()
+        stamp = now.isoformat(timespec="seconds")
+        if what == "log_text":
+            # The prose is already in the entry; a copy per save would outgrow
+            # the log.  Only that the writing changed is recorded.
+            old = new = None
+            last = con.execute(
+                "SELECT * FROM log_change ORDER BY change_id DESC LIMIT 1"
+            ).fetchone()
+            if (last is not None and last["what"] == what
+                    and last["account_id"] == entry.account_id
+                    and last["log_index"] == entry.log_index
+                    and 0 <= (now - datetime.fromisoformat(last["changed_at"])
+                              ).total_seconds() < SAME_EDIT_S):
+                con.execute("UPDATE log_change SET changed_at = ? "
+                            "WHERE change_id = ?", (stamp, last["change_id"]))
+                return
+        con.execute(
+            "INSERT INTO log_change (changed_at, account_id, log_index,"
+            " media_title, what, old_value, new_value)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (stamp, entry.account_id, entry.log_index, entry.media_title, what,
+             None if old is None else str(old),
+             None if new is None else str(new)))
+
+    def _tally_add(self, con, entry: LogEntry, watches: int,
+                   is_new: bool = False) -> None:
+        """Count ``watches`` toward this year — or, straight after a −, back
+        toward wherever that − took them from."""
+        when, years = self._taken_back.pop(
+            (entry.account_id, entry.log_index), (0.0, []))
+        if time.monotonic() - when >= SAME_EDIT_S:
+            years = []
+        this_year = self.current_year()
+        for _ in range(watches):
+            year = years.pop() if years else this_year
+            if not year:
+                continue
+            con.execute(
+                "INSERT INTO log_tally (account_id, log_index, year, watches,"
+                " is_new) VALUES (?, ?, ?, 1, ?)"
+                " ON CONFLICT (account_id, log_index, year)"
+                " DO UPDATE SET watches = watches + 1",
+                (entry.account_id, entry.log_index, year, int(is_new)))
+        if years:
+            self._taken_back[(entry.account_id, entry.log_index)] = (
+                when, years)
+
+    def _tally_take_back(self, con, entry: LogEntry, watches: int) -> None:
+        """A lowered count comes off the newest year that counted it.
+
+        A watch from before the tally existed is in no year, so there is
+        nothing to take off for it — remembered as year 0 so that putting it
+        straight back does not count it either.
+        """
+        key = (entry.account_id, entry.log_index)
+        when, years = self._taken_back.get(key, (0.0, []))
+        if time.monotonic() - when >= SAME_EDIT_S:
+            years = []
+        years = list(years)
+        for _ in range(watches):
+            row = con.execute(
+                "SELECT MAX(year) FROM log_tally "
+                "WHERE account_id = ? AND log_index = ? AND watches > 0",
+                key).fetchone()
+            year = int(row[0] or 0)
+            if year:
+                con.execute(
+                    "UPDATE log_tally SET watches = watches - 1 "
+                    "WHERE account_id = ? AND log_index = ? AND year = ?",
+                    (*key, year))
+            years.append(year)
+        self._taken_back[key] = (time.monotonic(), years)
+
+    def _note_field(self, con, entry: LogEntry, column: str, value) -> None:
+        self._record_change(con, entry, column, getattr(entry, column), value)
+        if column == "watch_count":
+            delta = value - entry.watch_count
+            if delta > 0:
+                self._tally_add(con, entry, delta)
+            else:
+                self._tally_take_back(con, entry, -delta)
+
+    def _note_delete(self, con, entry: LogEntry) -> None:
+        """The record of the deletion is kept; what the entry counted is not."""
+        self._record_change(con, entry, "deleted")
+        con.execute("DELETE FROM log_tally "
+                    "WHERE account_id = ? AND log_index = ?",
+                    (entry.account_id, entry.log_index))
+
     # ---------------------------------------------------------------- writing
-    def _exec(self, sql: str, args=(), require_row: bool = False) -> bool:
-        """One statement, one connection, and memory untouched on failure.
+    def _exec(self, sql: str, args=(), require_row: bool = False,
+              also=None) -> bool:
+        """One edit, one transaction, and memory untouched on failure.
+
+        ``also(con)`` runs after the statement and before the commit — the
+        change's own record and its place in the yearly tally.
 
         §10.4's rule needs the write to have happened before anything
         repaints, so a refused write must leave the app saying the old thing
@@ -587,12 +794,19 @@ class UserLog(QObject):
         try:
             con = self._connect()
             try:
+                con.execute("BEGIN IMMEDIATE")
                 cur = con.execute(sql, args)
                 if require_row and cur.rowcount == 0:
+                    # Closing the connection rolls the transaction back.
                     self._error = "the row this edit belongs to is gone"
                     return False
+                if also is not None:
+                    also(con)
+                years = self._read_years(con)
+                con.execute("COMMIT")
             finally:
                 con.close()
+            self._years = years
             return True
         except Exception as exc:                       # pragma: no cover
             self._error = str(exc)
@@ -621,7 +835,8 @@ class UserLog(QObject):
         if not self._exec(
                 "UPDATE log_entry SET %s = ? "
                 "WHERE account_id = ? AND media_id = ?" % column,
-                (value, entry.account_id, entry.media_id), require_row=True):
+                (value, entry.account_id, entry.media_id), require_row=True,
+                also=lambda con: self._note_field(con, entry, column, value)):
             return False
         self._entries[entry.account_id][entry.media_id] = replace(
             entry, **replace_kw)
@@ -683,18 +898,22 @@ class UserLog(QObject):
                     (account_id, key, media_title, index, log_text,
                      star_halves, enjoyment_score, watch_count,
                      1 if manual else 0, manual_year))
+                entry = LogEntry(account_id=account_id, media_id=key, log_index=index,
+                                 media_title=media_title, log_text=log_text,
+                                 star_halves=star_halves,
+                                 enjoyment_score=enjoyment_score,
+                                 watch_count=watch_count, is_manual=manual,
+                                 manual_year=manual_year)
+                self._record_change(con, entry, "added", new=watch_count)
+                self._tally_add(con, entry, watch_count, is_new=True)
+                years = self._read_years(con)
                 con.execute("COMMIT")
             finally:
                 con.close()
         except Exception as exc:                       # pragma: no cover
             self._error = str(exc)
             return None
-        entry = LogEntry(account_id=account_id, media_id=key, log_index=index,
-                         media_title=media_title, log_text=log_text,
-                         star_halves=star_halves,
-                         enjoyment_score=enjoyment_score,
-                         watch_count=watch_count, is_manual=manual,
-                         manual_year=manual_year)
+        self._years = years
         self._entries.setdefault(account_id, {})[key] = entry
         self._next[account_id] = index + 1
         self.log_changed.emit()
@@ -871,7 +1090,9 @@ class UserLog(QObject):
                 "is_manual = 0, manual_year = NULL "
                 "WHERE account_id = ? AND media_id = ?",
                 (media_id, title, entry.account_id, entry.media_id),
-                require_row=True):
+                require_row=True,
+                also=lambda con: self._record_change(
+                    con, entry, "attached", entry.media_id, media_id)):
             return False
         rows = self._entries[entry.account_id]
         rows.pop(entry.media_id, None)
@@ -899,7 +1120,8 @@ class UserLog(QObject):
         if not self._exec("DELETE FROM log_entry "
                           "WHERE account_id = ? AND media_id = ?",
                           (entry.account_id, entry.media_id),
-                          require_row=True):
+                          require_row=True,
+                          also=lambda con: self._note_delete(con, entry)):
             return False
         self._entries[entry.account_id].pop(entry.media_id, None)
         self.log_changed.emit()
