@@ -9814,9 +9814,9 @@ CREATE TABLE log_account (
 CREATE TABLE log_meta ( schema_version INTEGER NOT NULL );
 ```
 
-**There is no date anywhere in this file, and that is the design.** `log_index` is the record
-of the order things were logged in, and it is the only one. Nothing stores when an entry was
-written, when a title was watched, or when the file was made.
+**No entry carries a date, and that is the design.** `log_index` is the record of the order
+things were logged in, and it is the only one an entry has. When the log was *changed*, and how
+many watches each *year* held, live in tables of their own (§17.13).
 
 **Why SQLite when the profile is JSON.** `profiles.json` rewrites the whole file with an
 `fsync` on every mutation. That is right for four Top 4 slots and punishing for three thousand
@@ -10601,7 +10601,27 @@ page opens if it is wrong at all); a two-column ledger (reads down-then-down aga
 instinct to read across); and a 480 px statistics rack that spent 35 % of the page on aggregates
 to leave eleven rows for three thousand entries.
 
----
+### 17.13 The modified log and the yearly tally — ✅ BUILT 2026-12-25
+
+**Added on request.** Three more tables in `user_log.db`, all owned by `app/user_log.py`:
+
+| Table | Holds | When an entry is removed |
+|---|---|---|
+| `log_change` | One row per change: when, which entry, what kind, old and new value. Shown nowhere | The history stays, plus a `deleted` row |
+| `log_tally` | Watches per `(log_index, year)`. A new entry adds its count, a raised count adds the difference. The year and nothing finer | Its rows go, so the year comes back down |
+| `log_year_start` | Totals from before the app counted, summed in when read. The app never writes it | Untouched |
+
+- **Same transaction as the edit**, through `_exec(also=…)`, so neither can drift from the log.
+- **Keyed on `log_index`, not `media_id`**, because attach changes the second and not the first.
+- **A lowered count comes off the newest year that counted it.** A watch older than the tally is
+  in no year, so nothing comes off. Raising it again within `SAME_EDIT_S` puts it back where it
+  was, so a slip on − and + does not invent a watch.
+- **Prose saves within `SAME_EDIT_S` are one change**, and the words are never copied.
+- **`schema_version` stays 1.** The tables are additive, and a bump would make an older build
+  refuse the whole log.
+- **Shown on the Log page's count line** as `N WATCHES IN 2026`; pressing it lists every year
+  with its watches and new entries.
+
 ---
 
 ## 18. Player page — ✅ BUILT 2026-08-24

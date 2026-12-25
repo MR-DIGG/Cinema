@@ -1366,6 +1366,7 @@ LOG_SORT_W = HIDE_W                      # 152 — Sort carries no glyph, so its
                                          # content is a label alone
 LOG_MENU_W_SORT = MENU_W_FILTER          # 210
 LOG_MENU_W_FILTER = MENU_W_FILTER
+LOG_MENU_W_YEARS = 260                   # a year, and "1,204 watches · 169 new"
 
 # The writing toggle — a PENTAGON, and the one shape outside §4's four.  Added
 # on the user's request 2026-08-24 and recorded rather than absorbed: it is the

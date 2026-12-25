@@ -1775,6 +1775,96 @@ def log_checks(mw, state):
           and bad.add_entry("001", "tt1", "x") is None
           and bad.entry_count("001") == 0)
 
+    # ----------------------------------------- the yearly tally, §17.13
+    # On its own file and its own clock, so it can cross New Year.
+    from datetime import datetime as _dt
+    tdb = sandbox / "tally-checks.db"
+    tally = UserLog(tdb)
+    tally.open()
+
+    def _at(year):
+        tally._now = lambda: _dt(year, 6, 1, 12, 0)
+
+    def _years(source=None):
+        return {t.year: (t.watches, t.new_entries)
+                for t in (source or tally).year_totals("001")}
+
+    def _whats():
+        con = sqlite3.connect(tdb)
+        out = [r[0] for r in con.execute(
+            "SELECT what FROM log_change ORDER BY change_id")]
+        con.close()
+        return out
+
+    _at(2026)
+    check("this year is listed at nought before anything is logged",
+          _years() == {2026: (0, 0)})
+    tally.add_entry("001", "tt1", "One")
+    tally.bump_watch_count("001", "tt1", 1)
+    tally.add_entry("001", "tt2", "Two", watch_count=3)
+    check("a new entry and a raised count both land in the year",
+          _years()[2026] == (5, 2))
+    tally.set_star_halves("001", "tt1", 8)
+    tally.set_log_text("001", "tt1", "first words")
+    tally.set_log_text("001", "tt1", "first words and more")
+    check("a rating or a review is a change and not a watch",
+          _years()[2026] == (5, 2))
+    check("the modified log has each act once, however often prose saves",
+          _whats() == ["added", "watch_count", "added", "star_halves",
+                       "log_text"])
+    _at(2027)
+    tally.bump_watch_count("001", "tt1", 1)
+    check("a rewatch next year counts there and leaves last year alone",
+          _years() == {2027: (1, 0), 2026: (5, 2)})
+    tally.bump_watch_count("001", "tt1", -1)
+    check("a lowered count comes off the newest year that counted it",
+          _years() == {2027: (0, 0), 2026: (5, 2)})
+    tally.bump_watch_count("001", "tt1", -1)
+    tally.bump_watch_count("001", "tt1", 1)
+    check("a − put straight back returns to the year it came from",
+          _years() == {2027: (0, 0), 2026: (5, 2)})
+    tally.delete_entry("001", "tt2")
+    check("a removed entry takes back what it added",
+          _years()[2026] == (2, 1))
+    check("and the modified log still remembers it",
+          "deleted" in _whats() and _whats().count("added") == 2)
+    m2 = tally.add_manual_entry("001", "Typed", 1950)
+    tally.attach("001", m2.media_id, "tt5", "Typed, found")
+    tally.delete_entry("001", "tt5")
+    check("attaching keeps the count tied to its entry",
+          _years()[2027] == (0, 0))
+    # An entry from before the tally existed: no rows of its own.
+    con = sqlite3.connect(tdb)
+    con.execute("INSERT INTO log_entry (account_id, media_id, media_title,"
+                " log_index, watch_count) VALUES ('001', 'tt6', 'Old', 90, 5)")
+    con.execute("INSERT INTO log_year_start VALUES ('001', 2025, 125, 79)")
+    con.commit()
+    con.close()
+    tally.open()
+    check("starting figures show as their own year",
+          _years()[2025] == (125, 79))
+    before_old = _years()
+    tally.bump_watch_count("001", "tt6", -1)
+    tally.bump_watch_count("001", "tt6", 1)
+    check("correcting an old count and back changes no year",
+          _years() == before_old)
+    tally.bump_watch_count("001", "tt6", 1)
+    check("while a real rewatch of it counts", _years()[2027] == (1, 0))
+    tally2 = UserLog(tdb)
+    tally2.open()
+    tally2._now = tally._now
+    check("and the tally survives a restart", _years(tally2) == _years())
+    # A log written before these tables existed has to open as it is.
+    con = sqlite3.connect(tdb)
+    for t in ("log_change", "log_tally", "log_year_start"):
+        con.execute("DROP TABLE " + t)
+    con.commit()
+    con.close()
+    tally2.open()
+    check("an older log opens with its entries intact and an empty tally",
+          tally2.is_available() and tally2.entry_count("001") == 2
+          and _years(tally2) == {2027: (0, 0)})
+
     # --------------------------------------- the ranking §9.13's row 9 reads
     # On its OWN account, so none of the ordinal assertions above can be
     # perturbed by it.  Stars go on after the entry exists, which is also how
@@ -2075,6 +2165,29 @@ def log_checks(mw, state):
           "WRITING" in page.search.edit.placeholderText())
     press(tog)
     check("pressing again lets it go", not tog.isChecked())
+
+    section("the log — the year on the count line")
+    _acct = mw.profile.live_account_id()
+    _was = mw.user_log.year_totals(_acct)[0].watches
+    mw.user_log.add_entry(_acct, "tt0777001", "Tally Fixture")
+    app.processEvents()
+    check("a new entry moves the number on the page",
+          page.year_action.label().startswith(str(_was + 1) + " WATCH"))
+    check("it sits clear of the count to its right",
+          page.year_action.geometry().right()
+          < theme.LOG_TABLE_X + page.table_w()
+          - _tw(page._tail_text(), theme.T_MICRO))
+    press(page.year_action)
+    check("pressing it lists every year",
+          page.year_menu.isVisible()
+          and len(page.year_menu.rows())
+          == len(mw.user_log.year_totals(_acct)))
+    shot(mw, "log_years")
+    press(page.year_action)
+    check("and pressing again closes it", not page.year_menu.isVisible())
+    mw.user_log.delete_entry(_acct, "tt0777001")
+    check("deleting the entry takes it back off",
+          mw.user_log.year_totals(_acct)[0].watches == _was)
 
     section("the log — filter, sort and the state line")
     page.rebuild()
