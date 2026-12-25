@@ -25,9 +25,12 @@ pixel.  Its four named subclasses stay with the page whose menus they are
 (§16.0).
 """
 
-from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
+import math
+
+from PySide6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
+                            Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPainter,
-                           QPainterPath, QPen, QPolygonF)
+                           QPainterPath, QPen, QPolygonF, QRegion)
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import theme
@@ -278,6 +281,32 @@ def triangle(cx: float, cy: float, w: float, h: float, direction: str) -> QPolyg
     return QPolygonF([QPointF(cx + x, cy + y) for x, y in pts])
 
 
+def shape_region(bounds: QRect, shapes) -> QRegion:
+    """Every pixel of ``bounds`` that one of the convex ``shapes`` touches.
+
+    The clickable half of a drawn shape, for ``setMask``.  Rounded outward to
+    whole pixels, row by row, and not left to ``QRegion(QPolygon)``: a mask
+    clips painting as well as the mouse, and Qt's own rounding would shave the
+    antialiased edge off two sides of every diamond.
+    """
+    region = QRegion()
+    for shape in shapes:
+        pts = [(pt.x(), pt.y()) for pt in shape]
+        edges = list(zip(pts, pts[1:] + pts[:1]))
+        box = shape.boundingRect()
+        for y in range(max(bounds.top(), math.floor(box.top())),
+                       min(bounds.bottom() + 1, math.ceil(box.bottom()))):
+            xs = [px for px, py in pts if y <= py <= y + 1]
+            for (x1, y1), (x2, y2) in edges:
+                for cut in (y, y + 1):
+                    if min(y1, y2) < cut < max(y1, y2):
+                        xs.append(x1 + (x2 - x1) * (cut - y1) / (y2 - y1))
+            left, right = math.floor(min(xs)), math.ceil(max(xs))
+            if right > left:
+                region += QRect(left, y, right - left, 1)
+    return region & QRegion(bounds)
+
+
 # ============================================================ the button base
 
 class FacetButton(QAbstractButton):
@@ -287,12 +316,49 @@ class FacetButton(QAbstractButton):
     hover, the pointing-hand cursor, strong focus, and Return/Enter activation
     — which ``QAbstractButton`` does not provide and which was a real defect
     while settings was the only control in the app.
+
+    **A button exists only where it is drawn.**  ``click_shapes`` names the
+    drawn outline and the widget is masked to it, so outside the outline there
+    is no hover, no hand cursor, no focus and no press: the pointer is simply
+    over whatever lies behind.  Overriding ``hitButton`` alone is not enough.
+    It stops the *press*, but Qt still hovers and focuses the whole rectangle,
+    which lit a button up from beside it without pressing it (Ian,
+    2026-12-25).
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
+
+    # ------------------------------------------------------------ the outline
+    def click_shapes(self):
+        """The convex polygons this control is drawn as, in local coordinates,
+        or ``None`` for a row or a text action, which is its whole rectangle.
+
+        A mask clips painting too, so everything drawn has to fall inside."""
+        return None
+
+    def click_region(self) -> QRegion:
+        shapes = self.click_shapes()
+        if shapes is None:
+            return QRegion(self.rect())
+        return shape_region(self.rect(), shapes)
+
+    def fit_to_shape(self):
+        """Mask the widget to its outline.  Called on every resize; a subclass
+        whose outline changes without one calls it itself."""
+        if self.click_shapes() is not None:
+            self.setMask(self.click_region())
+
+    def hitButton(self, pos):
+        pt = QPointF(pos)
+        return self.click_region().contains(
+            QPoint(math.floor(pt.x()), math.floor(pt.y())))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_to_shape()
 
     # ------------------------------------------------------------- state read
     @property
@@ -567,6 +633,9 @@ class SettingsButton(FacetButton):
     def sizeHint(self) -> QSize:
         return QSize(self._d, self._d)
 
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
+
     def paint_body(self, p: QPainter):
         box = QRectF(0, 0, self._d, self._d)
         inset = self.body_inset()
@@ -606,6 +675,36 @@ class SettingsButton(FacetButton):
 
 # ============================================================= the home button
 
+class _HomeScrim(QWidget):
+    """The page-coloured falloff under ``HomeButton`` — paint, never a target.
+
+    Its own widget because the button is masked to its diamond and a mask
+    clips painting.  The mouse passes straight through it to the tiles.
+    """
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QRadialGradient
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = self.width() / 2.0
+        c = QPointF(r, r)
+        g = QRadialGradient(c, r)
+        page = QColor(theme.SURFACE_PAGE)
+        # Five stops, not two.  A short ramp leaves a visible disc edge over the
+        # rail behind it, which is the collision the scrim exists to prevent.
+        for stop, alpha in ((0.0, 255), (0.34, 246), (0.58, 200),
+                            (0.78, 96), (1.0, 0)):
+            g.setColorAt(stop, QColor(page.red(), page.green(), page.blue(), alpha))
+        p.setPen(Qt.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(c, r, r)
+        p.end()
+
+
 class HomeButton(FacetButton):
     """Explore's bottom-right corner action — back to the front page.
 
@@ -629,10 +728,11 @@ class HomeButton(FacetButton):
     over and does not need to: the chevrons are open strokes, and this is the
     only closed doubled outline on the page.
 
-    It also paints its own scrim.  The button floats over the results, so
+    It also brings its own scrim.  The button floats over the results, so
     without a page-coloured falloff underneath it collides with whatever tile
     happens to be behind it.  The scrim is part of the control, not of the
-    page, so the page cannot forget to draw it.
+    page, so the page cannot forget to draw it: ``_HomeScrim`` is a sibling
+    this button makes, and ``event`` keeps it directly underneath.
     """
 
     def __init__(self, parent=None, size: int = theme.SHAPE_ENTRY):
@@ -643,15 +743,32 @@ class HomeButton(FacetButton):
         self.setFixedSize(self._scrim, self._scrim)
         self.setToolTip("Home")
         self.setAccessibleName("Home")
+        self._scrim_under = _HomeScrim(parent) if parent is not None else None
+        self._place_scrim()
+
+    def _place_scrim(self):
+        under = self._scrim_under
+        if under is not None:
+            under.setGeometry(self.geometry())
+            under.setVisible(not self.isHidden())
+            under.stackUnder(self)
+
+    def event(self, event):
+        done = super().event(event)
+        if event.type() in (QEvent.Move, QEvent.Resize, QEvent.ZOrderChange,
+                            QEvent.Show, QEvent.ShowToParent,
+                            QEvent.HideToParent):
+            self._place_scrim()
+        return done
 
     def diamond_rect(self) -> QRectF:
         o = (self._scrim - self._d) / 2.0
         return QRectF(o, o, self._d, self._d)
 
-    def hitButton(self, pos):
-        # Only the diamond is clickable; the scrim is decoration and must not
-        # swallow clicks on the tiles it sits over.
-        return diamond(self.diamond_rect()).containsPoint(QPointF(pos), Qt.OddEvenFill)
+    def click_shapes(self):
+        # Only the diamond; the scrim is decoration and must not swallow
+        # clicks on the tiles it sits over.
+        return (diamond(self.diamond_rect()),)
 
     def glyph_sheets(self) -> tuple:
         """The glyph's two sheets as polygons, back first.
@@ -667,19 +784,6 @@ class HomeButton(FacetButton):
         return hexagon(front.translated(sx, sy), notch), hexagon(front, notch)
 
     def paint_body(self, p: QPainter):
-        from PySide6.QtGui import QRadialGradient
-        c = QPointF(self._scrim / 2.0, self._scrim / 2.0)
-        g = QRadialGradient(c, self._scrim / 2.0)
-        page = QColor(theme.SURFACE_PAGE)
-        # Five stops, not two.  A short ramp leaves a visible disc edge over the
-        # rail behind it, which is the collision the scrim exists to prevent.
-        for stop, alpha in ((0.0, 255), (0.34, 246), (0.58, 200),
-                            (0.78, 96), (1.0, 0)):
-            g.setColorAt(stop, QColor(page.red(), page.green(), page.blue(), alpha))
-        p.setPen(Qt.NoPen)
-        p.setBrush(g)
-        p.drawEllipse(c, self._scrim / 2.0, self._scrim / 2.0)
-
         box = self.diamond_rect()
         inset = self.body_inset()
         p.setPen(self.surface_pen())
@@ -786,8 +890,8 @@ class HexButton(FacetButton):
             self._accent = on
             self.update()
 
-    def hitButton(self, pos):
-        return hexagon(QRectF(self.rect())).containsPoint(QPointF(pos), Qt.OddEvenFill)
+    def click_shapes(self):
+        return (hexagon(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())
@@ -914,8 +1018,8 @@ class IconDiamondButton(FacetButton):
                 self.setAccessibleName(glyph_name.capitalize())
             self.update()
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos), Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())

@@ -65,7 +65,7 @@ from .profile import MediaRef
 from .widgets import (FacetButton, FlyoutMenu, HexButton, HomeButton,
                       IconDiamondButton, TextAction, TitleSuggestionMenu,
                       diamond, draw_text, font_for, hexagon, panel,
-                      paint_row, text_width, triangle)
+                      paint_row, shape_region, text_width, triangle)
 
 #: The eight orders, and **row one is the default** — ``log_index`` descending,
 #: which is the only sense of "newest" a file with no dates has (§17.1).
@@ -237,11 +237,8 @@ class WritingToggle(FacetButton):
         d = theme.LOG_TOGGLE
         return QRectF((self.width() - d) / 2.0, (self.height() - d) / 2.0, d, d)
 
-    def hitButton(self, pos):
-        # The pentagon's flat base leaves two dead corners; the hit box is the
-        # HIT_MIN square so the press target is never smaller than 44, which is
-        # the same trade ``EntryRating`` makes between drawn and hit.
-        return self.rect().contains(pos)
+    def click_shapes(self):
+        return (pentagon(self._shape_rect(), -theme.BORDER_W / 2),)
 
     def paint_body(self, p: QPainter):
         box = self._shape_rect()
@@ -314,6 +311,11 @@ class LogSearchBar(QWidget):
 
     def searches_writing(self) -> bool:
         return self.toggle.isChecked()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setMask(shape_region(self.rect(),
+                                  (hexagon(QRectF(self.rect())),)))
 
     def eventFilter(self, obj, event):
         if obj is self.edit and event.type() in (event.Type.FocusIn,

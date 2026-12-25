@@ -3312,7 +3312,7 @@ def home_checks(mw, state):
     check("the only bubble is selected, so the band can say what WATCH plays",
           band._bubbles[0].is_selected()
           and band.selected_copy() is not None)
-    check("a bubble is painted 22 and hit-tested HIT_MIN",
+    check("a bubble is painted 22 in a HIT_MIN widget",
           band._bubbles[0].height() == theme.HIT_MIN)
     check("the bubble row clears the meta line and the action row",
           theme.HL_BUBBLE_HIT_TOP >= theme.HL_META_Y + theme.HL_META_H
@@ -4580,6 +4580,100 @@ def mw_of(widget):
 
 # ================================================================ explore page
 
+def click_shape_checks(mw, state):
+    """A shaped button is hovered, focused and pressed only where it is drawn."""
+    from app import (choose_popup, explore_page, home_page, log_entry_popup, log_page,
+                     player_page, see_all_popup, settings_window, tiles,
+                     widgets)
+    from app.widgets import FacetButton
+
+    section("shaped buttons — clickable exactly where they are drawn")
+    host = QWidget()
+    host.resize(400, 400)
+    host.setFocusPolicy(Qt.StrongFocus)
+    made = {
+        "settings": widgets.SettingsButton(host),
+        "home": widgets.HomeButton(host),
+        "hexagon": widgets.HexButton("Filter", "filter", 168, parent=host),
+        "chevron": widgets.IconDiamondButton("left", host),
+        "tab": home_page.PageTab("Explore", 180, host),
+        "hero": home_page.ResumeHero(0, host),
+        "add": home_page.AddDiamondButton(host),
+        "play": player_page.PlayPauseButton(host),
+        "skip": player_page.SkipDiamondButton("skip", "left", host),
+        "spin": see_all_popup.SpinDiamond(host),
+        "bubble": tiles.FormatBubble("4K HDR10", host),
+        "watchlist": tiles.WatchlistDiamond(host),
+        "logged": tiles.LoggedButton(parent=host),
+        "modify": tiles.ModifyMark(host),
+        "edit": log_entry_popup.EditDiamondButton(host),
+        "writing": log_page.WritingToggle(host),
+        "slot": settings_window.Top4SlotButton(1, host),
+        "switch": choose_popup.SwitchSlot("k", "4K only", host),
+        "choose": choose_popup._Trigger(host),
+        "rating": log_entry_popup.EntryRating(host),
+        "enjoyment": log_entry_popup.EntryEnjoymentSegment(host),
+        "search": explore_page.SearchBar(host),
+        "log search": log_page.LogSearchBar(host),
+    }
+    for w in made.values():
+        w.hide()
+    host.show()
+    host.activateWindow()
+    app.processEvents()
+
+    def spilled(w):
+        """Painted pixels the mask would cut away, lit and focused.  An
+        antialiasing fringe of 16/255 or less is not visible."""
+        mask = w.mask()
+        w.clearMask()
+        img = QImage(w.size(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        w.render(p, QPoint(0, 0), QRegion(),
+                 QWidget.RenderFlag.DrawChildren)
+        p.end()
+        w.setMask(mask)
+        return sum(1 for y in range(w.height()) for x in range(w.width())
+                   if img.pixelColor(x, y).alpha() > 16
+                   and not mask.contains(QPoint(x, y)))
+
+    for name, w in made.items():
+        w.move(40, 40)
+        w.show()
+        host.setFocus()
+        app.processEvents()
+        mask = w.mask()
+        box = w.rect()
+        dead = [QPoint(1, box.bottom() - 1),
+                QPoint(box.right() - 1, box.bottom() - 1)]
+        if name in ("logged", "modify"):        # a panel: two cut corners
+            dead = [QPoint(1, 1), dead[1]]
+        inside = [QPoint(x, y) for y in range(box.height())
+                  for x in range(box.width()) if mask.contains(QPoint(x, y))]
+        check("%s: beside the shape is the page, not the button" % name,
+              all(host.childAt(w.pos() + pt) is None for pt in dead))
+        check("%s: on the shape is the button" % name,
+              bool(inside)
+              and all(host.childAt(w.pos() + pt) in (w, *w.children())
+                      for pt in inside[::97] + [inside[0], inside[-1]]))
+        if isinstance(w, FacetButton):
+            check("%s: hover and press agree on every pixel" % name,
+                  all(w.hitButton(QPoint(x, y)) == mask.contains(QPoint(x, y))
+                      for y in range(box.height())
+                      for x in range(box.width())))
+        w.setFocus()
+        app.processEvents()
+        check("%s: nothing it paints is cut off" % name, spilled(w) == 0)
+        w.hide()
+    host.close()
+    host.deleteLater()
+
+    toggle = mw.explore_page.source_toggle
+    check("a click beside the source diamonds cannot focus them",
+          not (toggle.focusPolicy() & Qt.ClickFocus))
+
+
 def explore_checks(mw, state):
     from PySide6.QtGui import QFontMetricsF
     from app.widgets import font_for, text_width
@@ -4657,6 +4751,8 @@ def explore_checks(mw, state):
           page.results.y() + page.results.height() == page.height())
     check("the rule sits above the count, both above the rails",
           theme.EXPLORE_RULE_Y < theme.EXPLORE_COUNT_Y < theme.EXPLORE_RAILS_Y)
+
+    click_shape_checks(mw, state)
 
     section("explore — the Home button")
     hbtn = page.home_button

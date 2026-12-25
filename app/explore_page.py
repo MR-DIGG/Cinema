@@ -33,7 +33,8 @@ from .see_all_popup import SeeAllPopup
 from .tiles import TileRow, TitleBand
 from .user_tags import TagView
 from .widgets import (FlyoutMenu, HexButton, HomeButton, TitleSuggestionMenu,
-                      diamond, draw_glyph, draw_text, font_for, hexagon)
+                      diamond, draw_glyph, draw_text, font_for, hexagon,
+                      shape_region)
 
 # ------------------------------------------------------------- the nine rails
 # **``EXPLORE_RAIL_GENRES`` was deleted here on 2026-08-25, not edited** — §9.13
@@ -103,15 +104,12 @@ class SourceToggle(QWidget):
         self._hover = ""
         self.setMouseTracking(True)
         # No cursor set here — the one control that sets it from its own hit
-        # test.  ``FacetButton`` gives every other control the pointing hand
-        # across its whole rectangle, which is mostly harmless because the
-        # rectangle is roughly the shape.  It is NOT harmless here: 40 of this
+        # test.  ``FacetButton`` masks every other control to its outline, and
+        # a mask here would cut away the labels painted under the diamonds.
+        # The hand must not cover the whole rectangle either: 40 of this
         # widget's 144 px are room for the labels to overhang into, and it now
         # starts inside the page margin, so a blanket cursor would promise a
         # click over two strips of empty page either side of the diamonds.
-        # (``HomeButton`` has the same problem worse — a 132 px scrim around a
-        # 60 px diamond — and has not been changed; that is a known cost there,
-        # not a precedent to follow here.)
         # Height is ``EXPLORE_BAND_H`` OR what the font's own line box needs,
         # whichever is larger — the ``AccountNameField`` rule (``theme`` §8.8).
         # T_MICRO's line box is 11.6 under this container's DejaVu fallback,
@@ -125,7 +123,10 @@ class SourceToggle(QWidget):
                                         theme.SHAPE_ENTRY + theme.SRC_LABEL_GAP
                                         + QFontMetricsF(
                                             font_for(theme.T_MICRO)).height())))
-        self.setFocusPolicy(Qt.StrongFocus)
+        # Tab only.  Click focus belongs to the rectangle, so a press on empty
+        # ground beside a diamond used to light the selected one without
+        # pressing it; ``mousePressEvent`` takes the focus itself, on a hit.
+        self.setFocusPolicy(Qt.TabFocus)
 
     def source(self) -> str:
         return self._source
@@ -174,9 +175,12 @@ class SourceToggle(QWidget):
             super().mousePressEvent(event)
             return
         which = self._at(event.position())
-        event.accept()
         if not which:
+            # Not on a diamond is on the page: let it have the click.
+            event.ignore()
             return
+        event.accept()
+        self.setFocus(Qt.MouseFocusReason)
         if which == self._source:
             # TV opens its subcategories.  Movies has no equivalent and
             # deliberately does nothing — the press inset is the only response.
@@ -294,6 +298,11 @@ class SearchBar(QWidget):
 
     def text(self) -> str:
         return self.edit.text()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setMask(shape_region(self.rect(),
+                                  (hexagon(QRectF(self.rect())),)))
 
     def eventFilter(self, obj, event):
         if obj is not self.edit:

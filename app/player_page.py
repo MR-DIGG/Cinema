@@ -232,9 +232,8 @@ class PlayPauseButton(FacetButton):
     def is_showing_pause(self) -> bool:
         return self._playing
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())
@@ -281,9 +280,8 @@ class SkipDiamondButton(FacetButton):
     def slot_kind(self) -> str:
         return self._slot_kind
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())

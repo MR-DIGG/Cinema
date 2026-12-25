@@ -809,10 +809,10 @@ class FormatBubble(FacetButton):
     WATCH's alone, so a selected bubble is an accent *edge* over
     ``SURFACE_CONTROL_HOVER``.
 
-    Painted ``HL_BUBBLE_H`` 22 and hit-tested ``HIT_MIN``: the widget is 44
-    tall and the hexagon is drawn centred inside it, so the row can hold a
-    real hit target without spending 44 px of a 180 px column.  §8.10 asserts
-    that the 44 clears the meta line above and the action row below.
+    The widget is ``HIT_MIN`` 44 tall with the ``HL_BUBBLE_H`` 22 hexagon
+    centred in it, and only the hexagon answers the mouse (Ian, 2026-12-25).
+    §8.10 asserts that the 44 clears the meta line above and the action row
+    below.
     """
 
     def __init__(self, label: str, parent=None):
@@ -839,8 +839,8 @@ class FormatBubble(FacetButton):
         top = (theme.HIT_MIN - theme.HL_BUBBLE_H) / 2.0
         return QRectF(0, top, self.width(), theme.HL_BUBBLE_H)
 
-    def hitButton(self, pos):
-        return self.rect().contains(pos)
+    def click_shapes(self):
+        return (hexagon(self._box(), theme.HL_BUBBLE_NOTCH),)
 
     def paint_body(self, p: QPainter):
         box = self._box()
@@ -975,9 +975,8 @@ class WatchlistDiamond(FacetButton):
     def is_on(self) -> bool:
         return self._on
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(QPointF(pos),
-                                                          Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())
@@ -1063,6 +1062,9 @@ class LoggedButton(FacetButton):
     def hex_rect(self) -> QRectF:
         w, h = theme.LOGGED_HEX
         return QRectF(theme.LOGGED_PAD, (self.height() - h) / 2.0, w, h)
+
+    def click_shapes(self):
+        return (panel(QRectF(self.rect()), theme.LOGGED_CHAMFER),)
 
     def paint_body(self, p: QPainter):
         p.setPen(self.surface_pen())
@@ -1168,6 +1170,10 @@ class ModifyMark(FacetButton):
         box = self.mark_rect()
         x = box.left() + i * (theme.MOD_HEX_W + theme.MOD_HEX_GAP)
         return QRectF(x, box.top(), theme.MOD_HEX_W, theme.MOD_HEX_H)
+
+    def click_shapes(self):
+        # The outline hover draws, not the three marks inside it.
+        return (panel(QRectF(self.rect()), theme.MOD_CHAMFER),)
 
     def paint_body(self, p: QPainter):
         lit = self.hot or self._open

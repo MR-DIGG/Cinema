@@ -61,7 +61,7 @@ from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from . import theme
 from .widgets import (FacetButton, HexButton, diamond, draw_text, font_for,
-                      hexagon, panel)
+                      hexagon, panel, shape_region)
 
 # **``STUB_HAS_ENTRY`` and ``STUB_LOG_INDEX`` were here and are deleted** —
 # 2026-08-24, §19.3.  The first was the god switch every ``Logged`` mark in the
@@ -138,9 +138,8 @@ class EntryRating(QWidget):
     carries a third meaning in the app, and it is context that resolves it —
     five of them, in a row, accent-filled, in an action row — never shape.
 
-    Painted at ``LOG_POPUP_RATING_MARK`` 22 and hit-tested at ``HIT_MIN``, which
-    is ``FormatBubble``'s own arrangement (§9.7) and the reason this widget is
-    44 tall for a 22 px mark.
+    Painted at ``LOG_POPUP_RATING_MARK`` 22 in a ``HIT_MIN`` 44 widget that is
+    masked to the five diamonds, so the ground around them is not the control.
 
     The value is held in **half steps, 1–10**, so that a half is an integer and
     nothing in the eventual store has to round.  0 is unrated, which is a real
@@ -186,17 +185,26 @@ class EntryRating(QWidget):
         return self._mark + self._gap
 
     def stop_at(self, x: float) -> int:
-        """The half-step value the cursor is over — the row's whole hit model.
+        """The half-step value at ``x``: each mark is split at its own centre.
 
-        Each mark's box is split at its own centre, and the gap after a mark
-        belongs to it, so there is no dead ground between the marks to click
-        into and get nothing.
+        Only ever asked about a point on a diamond — the mask keeps the mouse
+        off everything else.
         """
         pitch = self._pitch()
         i = max(0, min(theme.LOG_POPUP_RATING_COUNT - 1, int(x // pitch)))
         local = x - i * pitch
         half = local < self._mark / 2.0
         return i * 2 + (1 if half else 2)
+
+    def mark_rect(self, i: int) -> QRectF:
+        m = self._mark
+        return QRectF(i * self._pitch(), (self.height() - m) / 2.0, m, m)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setMask(shape_region(self.rect(), [
+            diamond(self.mark_rect(i).adjusted(-1, -1, 1, 1))
+            for i in range(theme.LOG_POPUP_RATING_COUNT)]))
 
     def mouseMoveEvent(self, event):
         if self._read_only:
@@ -236,10 +244,8 @@ class EntryRating(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         shown = self._preview or self._value
-        m = self._mark
-        top = (self.height() - m) / 2.0
         for i in range(theme.LOG_POPUP_RATING_COUNT):
-            box = QRectF(i * self._pitch(), top, m, m)
+            box = self.mark_rect(i)
             poly = diamond(box)
             filled = shown - i * 2                     # 2 whole, 1 half, ≤0 none
             if filled >= 1:
@@ -308,6 +314,11 @@ class EntryEnjoymentSegment(QWidget):
 
     def cell_at(self, x: float) -> int:
         return max(1, min(3, int(x // theme.LOG_POPUP_ENJOY_CELL) + 1))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setMask(shape_region(self.rect(),
+                                  (hexagon(QRectF(self.rect())),)))
 
     def mouseMoveEvent(self, event):
         if self._read_only:
@@ -398,9 +409,8 @@ class EditDiamondButton(FacetButton):
         super().__init__(parent)
         self.setFixedSize(theme.SHAPE_ICON, theme.SHAPE_ICON)
 
-    def hitButton(self, pos):
-        return diamond(QRectF(self.rect())).containsPoint(
-            QPointF(pos), Qt.OddEvenFill)
+    def click_shapes(self):
+        return (diamond(QRectF(self.rect())),)
 
     def paint_body(self, p: QPainter):
         box = QRectF(self.rect())
