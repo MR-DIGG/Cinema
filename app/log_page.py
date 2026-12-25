@@ -1556,12 +1556,6 @@ class LogPage(QWidget):
         self.filter_menu.row_clicked.connect(self._on_filter_row)
         self._filter_level = ""
 
-        # This year's watches, on the count line; pressing it opens every year.
-        self.year_action = TextAction("", self, role=theme.T_MICRO)
-        self.year_action.clicked.connect(self._open_years)
-        self.year_menu = FlyoutMenu([], theme.LOG_MENU_W_YEARS, self)
-        self.year_menu.row_clicked.connect(lambda _key: self.year_menu.hide())
-
         self.home_button = HomeButton(self)
         self.home_button.clicked.connect(self.home_requested)
 
@@ -1736,7 +1730,6 @@ class LogPage(QWidget):
                 self._place_band()
 
         self._rebuild_terms()
-        self._sync_year()
         self._rebuild_anchors(rows)
         self.update()
 
@@ -1850,75 +1843,6 @@ class LogPage(QWidget):
         if f.get("kind"):
             out.append(("kind", "FILMS" if f["kind"] == "FILM" else "SERIES"))
         return out
-
-    def _tail_text(self) -> str:
-        """The count at the right-hand end of the filter line."""
-        total = len(self._rows)
-        shown = len(self.ledger.rows())
-        if not total:
-            return "NO ENTRIES YET"
-        if shown != total:
-            return "%s%d OF %s ENTRIES" % ("— " if self._terms else "", shown,
-                                           "{:,}".format(total))
-        return "%s%s ENTRIES · %d REWATCHED" % (
-            "— " if self._terms else "ALL — ", "{:,}".format(total),
-            sum(1 for r in self._rows if r.watch_count >= 2))
-
-    def _sync_year(self):
-        """This year's tally, immediately left of the count it belongs with.
-
-        Asks for the year every time rather than keeping one: Cinéma lives in
-        the tray and is open across New Year.
-        """
-        account = self._account()
-        self.year_action.setVisible(self._log is not None and bool(account))
-        if self._log is None or not account:
-            return
-        this_year = self._log.current_year()
-        now = next(t for t in self._log.year_totals(account)
-                   if t.year == this_year)
-        self.year_action.set_label("{:,} {} IN {}".format(
-            now.watches, "WATCH" if now.watches == 1 else "WATCHES", now.year))
-        self.year_action.move(
-            round(theme.LOG_TABLE_X + self.table_w()
-                  - text_width(self._tail_text(), theme.T_MICRO)
-                  - theme.SP_L - self.year_action.width()),
-            # The count is centred in a ``RAIL_HEAD_H`` box and a TextAction's
-            # label in one ``px + 2`` tall, so this puts both on one baseline.
-            theme.EXPLORE_COUNT_Y - 4
-            + (theme.RAIL_HEAD_H - theme.T_MICRO.px - 2) // 2)
-
-    @staticmethod
-    def _year_text(total) -> str:
-        """``268 watches · 169 new``.  No *new* part at nought: a starting
-        figure may not know how many of its watches were first ones, and
-        "0 new" would be a claim about that year."""
-        text = "{:,} {}".format(
-            total.watches, "watch" if total.watches == 1 else "watches")
-        if total.new_entries:
-            text += " · {:,} new".format(total.new_entries)
-        return text
-
-    def _open_years(self):
-        if self.year_menu.isVisible():
-            self.year_menu.hide()
-            return
-        self._sync_year()
-        totals = self._log.year_totals(self._account())
-        self.year_menu.set_rows(
-            [(str(t.year), str(t.year)) for t in totals],
-            trailing=[self._year_text(t) for t in totals])
-        self.year_menu.move(
-            self.year_action.geometry().right() - self.year_menu.width(),
-            self.year_action.geometry().bottom() + theme.SP_S)
-        self.year_menu.set_max_height(
-            self.height() - self.year_menu.y() - theme.SP_XL)
-        self.year_menu.show()
-        self.year_menu.raise_()
-
-    def showEvent(self, event):
-        self._sync_year()
-        super().showEvent(event)
 
     def _drop_term(self, key: str):
         if key == "query":
@@ -2397,8 +2321,6 @@ class LogPage(QWidget):
             self.width() - theme.SP_PAGE - theme.SHAPE_ENTRY - off,
             self.height() - theme.SP_PAGE - theme.SHAPE_ENTRY - off)
         self.home_button.raise_()
-        self.year_menu.hide()
-        self._sync_year()
         self._place_band()
         super().resizeEvent(event)
 
@@ -2406,8 +2328,7 @@ class LogPage(QWidget):
         # Click-away dismissal: a flyout is a child of the page rather than a
         # popup window, so nothing grabs the mouse and this is where a click
         # outside one has to be noticed.
-        for menu in (self.sort_menu, self.filter_menu, self.suggestions,
-                     self.year_menu):
+        for menu in (self.sort_menu, self.filter_menu, self.suggestions):
             if menu.isVisible() and not menu.geometry().contains(
                     event.position().toPoint()):
                 menu.hide()
@@ -2427,9 +2348,16 @@ class LogPage(QWidget):
 
         total = len(self._rows)
         shown = len(self.ledger.rows())
+        tail = ("NO ENTRIES YET" if not total else
+                ("%s%d OF %s ENTRIES" % ("— " if self._terms else "",
+                                         shown, "{:,}".format(total)))
+                if shown != total else
+                "%s%s ENTRIES · %d REWATCHED"
+                % ("— " if self._terms else "ALL — ", "{:,}".format(total),
+                   sum(1 for r in self._rows if r.watch_count >= 2)))
         draw_text(p, QRectF(x0, theme.EXPLORE_COUNT_Y - 4, w,
                             theme.RAIL_HEAD_H),
-                  self._tail_text(), theme.T_MICRO, theme.TEXT_TERTIARY,
+                  tail, theme.T_MICRO, theme.TEXT_TERTIARY,
                   Qt.AlignRight | Qt.AlignVCenter)
 
         self._paint_heads(p)

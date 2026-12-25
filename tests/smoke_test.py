@@ -2166,32 +2166,47 @@ def log_checks(mw, state):
     press(tog)
     check("pressing again lets it go", not tog.isChecked())
 
-    section("the log — the year on the count line")
-    _acct = mw.profile.live_account_id()
-    _was = mw.user_log.year_totals(_acct)[0].watches
-    mw.user_log.add_entry(_acct, "tt0777001", "Tally Fixture")
+    section("the yearly totals — kept in the back")
+    check("the Log page says nothing about years",
+          not hasattr(page, "year_action"))
+    from app.settings_window import SettingsWindow
+    _sw = SettingsWindow(profile=mw.profile, user_log=mw.user_log)
+    _sw.show()
+    _sw.show_account()
     app.processEvents()
-    check("a new entry moves the number on the page",
-          page.year_action.label().startswith(str(_was + 1) + " WATCH"))
-    check("it sits clear of the count to its right",
-          page.year_action.geometry().right()
-          < theme.LOG_TABLE_X + page.table_w()
-          - _tw(page._tail_text(), theme.T_MICRO))
-    press(page.year_action)
-    check("pressing it lists every year",
-          page.year_menu.isVisible()
-          and len(page.year_menu.rows())
-          == len(mw.user_log.year_totals(_acct)))
-    shot(mw, "log_years")
-    from app.user_log import YearTotal
-    check("a year with no known new entries does not claim nought",
-          page._year_text(YearTotal(2018, 340, 0)) == "340 watches"
-          and page._year_text(YearTotal(2024, 71, 45)) == "71 watches · 45 new")
-    press(page.year_action)
-    check("and pressing again closes it", not page.year_menu.isVisible())
+    shot(_sw, "settings_account")
+    press(_sw.account_screen.totals_row)
+    _totals = _sw.totals_screen
+    check("Account Settings opens Watch Totals",
+          _sw.pages.currentWidget() is _totals)
+    _acct = mw.profile.live_account_id()
+    _was = mw.user_log.year_totals(_acct)[0]
+    mw.user_log.add_entry(_acct, "tt0777001", "Tally Fixture")
+    check("a new entry moves both of this year's figures",
+          _totals.lines()[0] == (str(_was.year), str(_was.watches + 1),
+                                 str(_was.new_entries + 1)))
     mw.user_log.delete_entry(_acct, "tt0777001")
     check("deleting the entry takes it back off",
-          mw.user_log.year_totals(_acct)[0].watches == _was)
+          mw.user_log.year_totals(_acct)[0] == _was)
+    # Nine years, some half-recorded, on a log of its own.
+    _tl = UserLog(sandbox / "totals-screen.db")
+    _tl.open()
+    con = sqlite3.connect(sandbox / "totals-screen.db")
+    con.executemany("INSERT INTO log_year_start VALUES ('001', ?, ?, ?)",
+                    [(y, 1000 + y, None if y < 2023 else y - 1950)
+                     for y in range(2018, 2026)])
+    con.commit()
+    con.close()
+    _tl.open()
+    _totals.set_user_log(_tl, "001")
+    check("a figure nobody recorded is a dash, not nought",
+          _totals.lines()[-1] == ("2018", "3,018", "—"))
+    app.processEvents()
+    shot(_sw, "settings_watch_totals")
+    press(_totals.back)
+    check("and back returns to Account Settings",
+          _sw.pages.currentWidget() is _sw.account_screen)
+    _sw.close()
 
     section("the log — filter, sort and the state line")
     page.rebuild()
@@ -9203,7 +9218,7 @@ def settings_checks(mw, state):
     check("the root is the screen it opens on",
           sw.pages.currentIndex() == sw.ROOT
           and sw.pages.currentWidget() is root)
-    check("seven screens in the stack", sw.pages.count() == 7)
+    check("eight screens in the stack", sw.pages.count() == 8)
     rows = list(root.nav_rows()) + [root.close_row]
     # Five since 2026-09-05: Playback (§11.9) is the second row.  Six since
     # 2026-09-06: Remote (§11.10) is the third.  Seven since 2026-09-20:

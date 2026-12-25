@@ -6152,7 +6152,8 @@ something the title already tells them.
 #### Account Settings — and renaming ✅
 
 The screen has one piece of content and it is set as one: a `T_MICRO` label reading
-**`ACCOUNT 001`**, the account's **name** under it at `T_DISPLAY`, and the `Top 4` row beneath.
+**`ACCOUNT 001`**, the account's **name** under it at `T_DISPLAY`, and the `Top 4` and
+`Watch Totals` (§17.13) rows beneath.
 
 **The name took `T_DISPLAY`; the number moved into the micro label.** `T_DISPLAY` still has
 exactly two callers — the resume title and this — because the name *replaced* the number at
@@ -10619,8 +10620,11 @@ to leave eleven rows for three thousand entries.
 - **Prose saves within `SAME_EDIT_S` are one change**, and the words are never copied.
 - **`schema_version` stays 1.** The tables are additive, and a bump would make an older build
   refuse the whole log.
-- **Shown on the Log page's count line** as `N WATCHES IN 2026`; pressing it lists every year
-  with its watches and new entries.
+- **Shown in Settings → Acc Settings → Watch Totals** (`WatchTotalsScreen`): year, watches,
+  first-time entries. It was first built onto the Log page's count line and taken off on
+  request the same day — the figure is wanted, and not in view.
+- **`log_year_start` holds recorded figures only.** A year's column is `NULL`, drawn as a dash,
+  where nothing was written down at the time. Rewatches are never worked out for a past year.
 
 ---
 

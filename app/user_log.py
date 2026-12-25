@@ -216,12 +216,13 @@ CREATE TABLE IF NOT EXISTS log_tally (
 ) WITHOUT ROWID;
 
 -- Totals from before the app counted, added to the tally when read.  The app
--- never writes this table; nothing can be taken back off it.
+-- never writes this table; nothing can be taken back off it.  NULL = that
+-- figure was never recorded, which the screen shows as a dash and not nought.
 CREATE TABLE IF NOT EXISTS log_year_start (
     account_id   TEXT    NOT NULL,
     year         INTEGER NOT NULL,
-    watches      INTEGER NOT NULL DEFAULT 0,
-    new_entries  INTEGER NOT NULL DEFAULT 0,
+    watches      INTEGER,
+    new_entries  INTEGER,
     PRIMARY KEY (account_id, year)
 ) WITHOUT ROWID;
 
@@ -320,11 +321,12 @@ def _entry_from_row(row) -> LogEntry:
 
 @dataclass(frozen=True)
 class YearTotal:
-    """One calendar year of the tally.  ``watches`` includes the new entries."""
+    """One calendar year of the tally.  ``watches`` includes the new entries;
+    ``None`` is a figure from before the app counted that nobody recorded."""
 
     year: int
-    watches: int
-    new_entries: int
+    watches: int | None
+    new_entries: int | None
 
 
 # =================================================================== the log
@@ -644,8 +646,8 @@ class UserLog(QObject):
     def year_totals(self, account_id: str) -> tuple:
         """The yearly tally, newest year first, and always this year.
 
-        This year is there at nought because the Log page names it from the
-        first of January, before anything has been logged in it.
+        This year is there at nought from the first of January, before
+        anything has been logged in it.
         """
         totals = self._years.get(str(account_id), ())
         this_year = self.current_year()
@@ -672,8 +674,7 @@ class UserLog(QObject):
                 "  FROM log_year_start)"
                 " GROUP BY account_id, year ORDER BY year DESC"):
             out.setdefault(str(row["account_id"]), []).append(YearTotal(
-                int(row["year"]), int(row["watches"]),
-                int(row["new_entries"])))
+                int(row["year"]), row["watches"], row["new_entries"]))
         return {account: tuple(totals) for account, totals in out.items()}
 
     def _record_change(self, con, entry: LogEntry, what: str,
