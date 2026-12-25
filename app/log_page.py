@@ -1888,6 +1888,17 @@ class LogPage(QWidget):
             theme.EXPLORE_COUNT_Y - 4
             + (theme.RAIL_HEAD_H - theme.T_MICRO.px - 2) // 2)
 
+    @staticmethod
+    def _year_text(total) -> str:
+        """``268 watches · 169 new``.  No *new* part at nought: a starting
+        figure may not know how many of its watches were first ones, and
+        "0 new" would be a claim about that year."""
+        text = "{:,} {}".format(
+            total.watches, "watch" if total.watches == 1 else "watches")
+        if total.new_entries:
+            text += " · {:,} new".format(total.new_entries)
+        return text
+
     def _open_years(self):
         if self.year_menu.isVisible():
             self.year_menu.hide()
@@ -1896,10 +1907,7 @@ class LogPage(QWidget):
         totals = self._log.year_totals(self._account())
         self.year_menu.set_rows(
             [(str(t.year), str(t.year)) for t in totals],
-            trailing=["{:,} {} · {:,} new".format(
-                t.watches, "watch" if t.watches == 1 else "watches",
-                t.new_entries)
-                      for t in totals])
+            trailing=[self._year_text(t) for t in totals])
         self.year_menu.move(
             self.year_action.geometry().right() - self.year_menu.width(),
             self.year_action.geometry().bottom() + theme.SP_S)

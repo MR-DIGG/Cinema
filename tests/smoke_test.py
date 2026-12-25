@@ -2183,6 +2183,10 @@ def log_checks(mw, state):
           and len(page.year_menu.rows())
           == len(mw.user_log.year_totals(_acct)))
     shot(mw, "log_years")
+    from app.user_log import YearTotal
+    check("a year with no known new entries does not claim nought",
+          page._year_text(YearTotal(2018, 340, 0)) == "340 watches"
+          and page._year_text(YearTotal(2024, 71, 45)) == "71 watches · 45 new")
     press(page.year_action)
     check("and pressing again closes it", not page.year_menu.isVisible())
     mw.user_log.delete_entry(_acct, "tt0777001")
