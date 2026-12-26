@@ -7,6 +7,8 @@ move between pages.  ``LAYOUT.md`` §16.0 puts each page class in a module
 named for it, which is why ``HomePage`` is no longer defined in this file.
 """
 
+from dataclasses import replace
+
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QStackedWidget,
                                QWidget)
@@ -23,6 +25,7 @@ from .see_all_popup import SeeAllPopup
 from .shortcut import Shortcuts
 from .startup import StartupRegistration
 from .stills import TilePictureQueue
+from .tiles import VERSION_SWAP_KEY
 from .title_still import ORIGIN_PICKED, TitleStillStore
 from .settings_window import SettingsWindow
 from .watchlist_add_popup import WatchlistAddPopup
@@ -232,6 +235,7 @@ class MainWindow(QMainWindow):
             page.pictures_wanted.connect(self.fill_pictures)
             page.title_picture_chosen.connect(self.set_tile_picture)
             page.title_picture_discarded.connect(self.discard_tile_picture)
+            page.title_version_requested.connect(self.set_title_version)
         # Explore's full-rail popup resolves its pictures through this window
         # (§24.4, 2026-09-20): the page owns the popup but not the still store,
         # and the function that already does this job for Home's See All is
@@ -259,6 +263,8 @@ class MainWindow(QMainWindow):
             # neither module knows the other's type and this window stays the
             # only thing that holds both.
             self.library.set_genre_claims(self.tags.genre_claim_pairs)
+        if self.library is not None and self.preferences is not None:
+            self.library.set_crop_swapped(self.preferences.is_crop_swapped)
         self.explore_page.set_tags(self.tags)
         self.home_page.set_tags(self.tags)
         # The fourth thing both pages read (§19.1a).  Until 2026-08-24 the log
@@ -624,18 +630,20 @@ class MainWindow(QMainWindow):
         file_ids = tuple(getattr(copy, "file_ids", ()) or ())
         resume_file_id = (self.profile.resume_file_id(media_id)
                          if self.profile is not None else None)
-        if not file_ids:
-            detail = self.library.detail(media_id)
-            copies = getattr(detail, "copies", ()) if detail else ()
-            if copies:
-                file_ids = copies[0].file_ids
-                # The paused copy wins over the capable one — but only when it
-                # is still one the title owns.
-                if resume_file_id is not None:
-                    for candidate in copies:
-                        if resume_file_id in candidate.file_ids:
-                            file_ids = candidate.file_ids
-                            break
+        detail = self.library.detail(media_id)
+        if not file_ids and detail is not None:
+            if self.profile is not None:
+                detail = replace(detail, chosen_version=
+                                 self.profile.version_choice(media_id))
+            # The paused copy wins over the capable one — but only when it
+            # is still one the title owns (``TitleDetail.copy_to_open``).
+            file_ids = tuple(getattr(detail.copy_to_open(resume_file_id),
+                                     "file_ids", ()) or ())
+        # §9.7d: paused in one version, playing another — the same episode,
+        # so the position carries across to this version's file.
+        paused_file_id = resume_file_id
+        if detail is not None:
+            resume_file_id = detail.file_in(resume_file_id, file_ids)
         entries = self.library.play_entries(media_id, file_ids)
         item = self.library.hydrate(MediaRef(media_id=media_id))
         entry_index = 0
@@ -675,6 +683,11 @@ class MainWindow(QMainWindow):
                 # A film's position survives a copy swap; an episode's must
                 # not leak into a different episode.
                 position_s = self.profile.resume_position(media_id)
+        if entries and resume_file_id != paused_file_id:
+            # The two versions are not quite one length.  Never past the end.
+            length = entries[entry_index].duration_s
+            if length:
+                position_s = min(position_s, max(0.0, length - 30.0))
         # The automatic trace (§10.1): watching a title moves it to the front
         # of Recently Watched.  Written before playback rather than after so
         # the home page is already true if the app dies mid-film.
@@ -855,6 +868,14 @@ class MainWindow(QMainWindow):
             page.apply_picture(media_id, view)
         for grid in self._picture_grids():
             grid.set_picture_for(media_id, view)
+
+    def set_title_version(self, media_id: str, version_key: str):
+        """A version bubble, or the more menu's *Swap crop labels* — §9.7d."""
+        if version_key == VERSION_SWAP_KEY:
+            if self.preferences is not None:
+                self.preferences.toggle_crop_swapped(media_id)
+        elif self.profile is not None:
+            self.profile.set_version_choice(media_id, version_key)
 
     def set_tile_picture(self, media_id: str, file_id: int, at_s: float,
                          frame_path: str):

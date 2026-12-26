@@ -341,6 +341,10 @@ class Account:
     #: existed has no key and reads as no choices, so the migration is a
     #: ``dict.get``.
     track_choices: dict = field(default_factory=dict)
+    #: §9.7d — which version of a series this account watches, as
+    #: ``{media_id: "uncropped|1080p|"}``.  Per title and per account for
+    #: ``track_choices``' two reasons, and absent reads as no choice.
+    version_choices: dict = field(default_factory=dict)
 
     def display_name(self) -> str:
         """What a LIST of accounts shows.  Never empty, so no row needs a
@@ -380,6 +384,7 @@ class Account:
                 media_id: {which: dict(choice)
                            for which, choice in per_title.items()}
                 for media_id, per_title in self.track_choices.items()},
+            "version_choices": dict(self.version_choices),
         }
 
     @classmethod
@@ -472,6 +477,10 @@ class Account:
                                                      or "")}
                 if kept:
                     acc.track_choices[str(media_id)] = kept
+        versions = raw.get("version_choices")
+        if isinstance(versions, dict):
+            acc.version_choices = {str(m): v for m, v in versions.items()
+                                   if isinstance(v, str) and v}
         return acc
 
 
@@ -1092,6 +1101,33 @@ class UserProfile(QObject):
         undo = self.to_json()
         acc.track_choices.setdefault(str(media_id), {})[which] = choice
         return self._commit(undo)
+
+    def version_choice(self, media_id: str) -> str:
+        acc = self.live_account()
+        return acc.version_choices.get(str(media_id), "") if acc else ""
+
+    def set_version_choice(self, media_id: str, version_key: str) -> bool:
+        """The band's version bubble was pressed (§9.7d).
+
+        **Persisted and NOT announced**, the one write here that is not.
+        ``profile_changed`` rebuilds Home's rails and reopens the band on the
+        episode you are up to — so announcing it would throw away the episode
+        just picked, on the press that chose its version.  Nothing on any
+        page draws this fact except the band that sent it.
+        """
+        acc = self.live_account()
+        if (acc is None or not self._writable() or not media_id
+                or not version_key
+                or acc.version_choices.get(str(media_id)) == version_key):
+            return False
+        undo = self.to_json()
+        acc.version_choices[str(media_id)] = str(version_key)
+        try:
+            self._write()
+        except Exception:
+            self._apply(undo)
+            return False
+        return True
 
     # -------------------------------------------------------- §9.13's decks
     def rail_deck(self, pool: str) -> dict:

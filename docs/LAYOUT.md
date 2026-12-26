@@ -4010,6 +4010,35 @@ transition is a later nicety, not a missing piece.
 An end control at its limit is disabled and drops to `LINE_TRACK` rather than disappearing:
 the rail still has two ends when it is standing on one of them.
 
+#### 9.7d Versions — cropped and uncropped episodes ✅ BUILT 2026-12-26
+
+Ian's ask: *the episodes to function like switching to 4k on a movie, only its for cropped or
+uncropped episodes of an anime.* The live case is One Piece 1–206, three files each: 1920×1080
+with nothing in the name, `[Uncropped 1080p Upscale]` at 1440×1080 and `[Uncropped 480p]` at
+640×480. `_copies` groups by resolution, so the two 1080p files shared one bubble, the picker
+listed every number three times and *next* could land on the same episode again.
+
+**What tells them apart** (`local_data/match/versions.py`, the one place): the name when it says
+(brackets, then folders, never an episode's own title); else the shape, only by comparison with
+another file of the SAME episode; else nothing. Files with one answer between them are not
+versions and are listed as before, and so are files whose lengths differ by more than 10 %.
+**Episodes only**: many 4K films store their black bars, so a film's shape says little.
+
+**A bubble's `file_ids` is a whole run of the series**, one file per episode, with an episode
+that has one version in every run. That is what makes *next* stay on the version and cross from
+206 to 207 with no code in the player. The picker's rows are the leading run's, and
+`TitleDetail.file_in` maps a row, a pause or a remote's pick onto the run being played.
+
+- The label carries the real number (`480p Uncropped`), where the plain bubble's ladder says `sd`.
+- An episode with one version shows that one, with no crop word. Pressing it chooses nothing.
+- Cropped leads. The choice is per account and title (`Account.version_choices`), and its write
+  is the one that does not emit `profile_changed`: that would rebuild Home's rails and lose the
+  episode just picked.
+- A pause carries across versions, held 30 s short of the end. The lengths differ by 10–24 s.
+- *Swap crop labels* is the more menu's fourth row, there only on such a title, for a shape that
+  misled. `preferences.json`, `crop_swapped`: a fact about the files, not the account.
+- `matched_title.episode_count` counts such an episode once, from the next Match.
+
 ### 9.8 View state
 
 The page holds four pieces of selection state: source, TV subcategory, the four filter
@@ -13809,6 +13838,11 @@ resolution dropped from its key, 6 — including *a 4K beside a 1080p is NOT a d
 rows, 11 titles, 0 ticked, all in the one class.
 
 ### 23.4b A 1080p beside a 720p — keeper above, surplus below · ✅ 2026-11-30
+
+▸ 2026-12-26: the 720p is **orange** (`SPARE_BASE`), no longer the red of an exact duplicate, and
+neither finding ever pairs a cropped copy with an uncropped one, by name or by shape
+(`versions.same_picture`). On television a silent copy that differs in crop or resolution is
+offered a tag that says so instead of being held.
 
 Ian's ask: *if there is a movie with a 720 and a 1080 version, the duplicate section should
 mark the 1080 yellow and the 720 version red right below it.* Measured first: **3 titles** in

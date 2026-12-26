@@ -49,6 +49,7 @@ from .local_data import schema as local_schema
 from .local_data import store as local_store
 from .local_data.match import filename as match_filename
 from .local_data.match import parse as match_parse
+from .local_data.match import versions as match_versions
 
 #: Held back rather than offered.  Not in `CHANGE_ORDER`'s decidable classes
 #: because it is a property of a pair of files, which no single name can see.
@@ -68,7 +69,7 @@ HELD = "two copies, one name"
 DUPLICATE = "a surplus copy"
 #: The two halves of a 1080p beside a 720p of one film (§23.4b).  The 1080p is
 #: the copy worth keeping and the 720p is the surplus, so the window draws the
-#: first in the caution hue and the second in the destructive one.  A role,
+#: first in the caution hue and the second in the spare one.  A role,
 #: not a second class: both rows are the same finding and sit in one list,
 #: higher directly above lower.
 HIGHER_COPY = "higher copy"
@@ -215,7 +216,8 @@ class TidyNames:
             rows = con.execute(
                 "SELECT t.tconst, t.title_text, t.year,"
                 "       l.file_id, l.root_id, l.rel_path, l.file_name,"
-                "       l.file_ext, l.size_bytes, l.resolution_class"
+                "       l.file_ext, l.size_bytes, l.resolution_class,"
+                "       l.width, l.height"
                 "  FROM matched_title t"
                 "  JOIN matched_title_file f ON f.tconst = t.tconst"
                 "  JOIN loc.local_file l ON l.file_id = f.file_id"
@@ -259,23 +261,28 @@ class TidyNames:
             current = str(row["file_name"] or "")
             tconst = str(row["tconst"])
             resolution = str(row["resolution_class"] or "")
-            twins = [t for t in copies.get((tconst, resolution), [])
-                     if int(t["file_id"]) != int(row["file_id"])]
+
+            def stand_ins(at):
+                # A cropped copy is never a spare of an uncropped one, by
+                # name or by shape (Ian, 2026-12-26): they are two pictures.
+                return [t for t in copies.get((tconst, at), [])
+                        if int(t["file_id"]) != int(row["file_id"])
+                        and match_versions.same_picture(row, t)]
+
+            twins = stand_ins(resolution)
             # A 1080p beside a 720p of the same film (§23.4b).  The 720p is
             # always the surplus.  The 1080p is the keeper only when it is the
             # sole 1080p — beside another 1080p it is a same-resolution
             # duplicate first, and stays in the destructive hue.
             higher, lower = RESOLUTION_PAIR
-            paired = bool(copies.get((tconst, higher))) \
-                and bool(copies.get((tconst, lower)))
             pair_role = ""
-            if paired and resolution == lower:
+            if resolution == lower and stand_ins(higher):
                 pair_role = LOWER_COPY
-            elif paired and resolution == higher and not twins:
+            elif resolution == higher and not twins and stand_ins(lower):
                 pair_role = HIGHER_COPY
             if pair_role and not twins:
-                twins = copies[(tconst,
-                                lower if pair_role == HIGHER_COPY else higher)]
+                twins = stand_ins(lower if pair_role == HIGHER_COPY
+                                  else higher)
             twin = ""
             if twins:
                 # Listed whether or not the name is wrong, and whether or
@@ -825,7 +832,7 @@ class TidyTv:
                 "       f.episode_title, f.part_number,"
                 "       l.file_id, l.root_id, l.rel_path, l.file_name,"
                 "       l.file_ext, l.size_bytes, l.resolution_class,"
-                "       l.duration_s"
+                "       l.duration_s, l.width, l.height"
                 "  FROM matched_title t"
                 "  JOIN matched_title_file f ON f.tconst = t.tconst"
                 "  JOIN loc.local_file l ON l.file_id = f.file_id"
@@ -1510,12 +1517,24 @@ class TidyTv:
                 stem, title)
             if not tag or not match_filename._RELEASE_JUNK_RE.search(tag) \
                     or tag.lower() in tags:
+                # The household wrote nothing down, but the picture may say
+                # it: another crop, or another resolution (§9.7d).
+                tag = match_versions.difference(primary[0], row)
+            if not tag or tag.lower() in tags:
                 ok = False
                 break
             tags[tag.lower()] = res
             res["variant"] = tag
         if not ok:
-            for _row, _rel, res in group:
+            for row, _rel, res in group:
+                # Only what could stand in for another is held.  A cropped or
+                # a lower copy beside two identical ones is not the finding.
+                others = [g[0] for g in group if g[0] is not row]
+                if all(match_versions.difference(o, row) for o in others):
+                    if res is not primary[2] and not res.get("variant"):
+                        res["variant"] = match_versions.difference(
+                            primary[0], row)
+                    continue
                 res["held"] = "two files, one episode"
                 res.pop("variant", None)
 

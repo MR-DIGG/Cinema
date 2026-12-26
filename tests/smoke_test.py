@@ -10938,6 +10938,255 @@ def _build_unresolved_sandbox(folder):
 
 # ========================================================= §23 · tidy names
 
+def _build_version_library(folder):
+    """A series held cropped and uncropped for two episodes and once for the
+    third, a series whose names say nothing, and two exact duplicates.
+    """
+    from app.local_data import schema
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    loc = sqlite3.connect(str(folder / "local_data.db"))
+    loc.executescript(schema.LOCAL_SQL)
+    mat = sqlite3.connect(str(folder / "matched_data.db"))
+    mat.executescript(schema.MATCHED_SQL)
+    loc.execute("INSERT INTO local_root (root_id, root_path) VALUES ('r', ?)",
+                (str(folder),))
+
+    def add(file_id, tconst, name, ep, w, h, length):
+        loc.execute(
+            "INSERT INTO local_file (file_id, root_id, rel_path, file_name,"
+            " file_ext, presence, probe_status, duration_s, width, height,"
+            " resolution_class) VALUES (?,'r',?,?,'.mkv','present','ok',?,?,?,?)",
+            (file_id, name, name.split("/")[-1], length, w, h,
+             schema.resolution_class(w, h)))
+        mat.execute(
+            "INSERT INTO matched_title_file (tconst, file_id, file_role,"
+            " season_number, episode_number, episode_title)"
+            " VALUES (?,?,'episode',1,?,?)", (tconst, file_id, ep, "E%d" % ep))
+
+    for tconst, title, n in (("tt1", "Pirates", 7), ("tt2", "Silent", 2),
+                             ("tt3", "Twins", 2)):
+        mat.execute(
+            "INSERT INTO matched_title (tconst, media_kind, title_text, year,"
+            " episode_count, season_count) VALUES (?,'tv',?,1999,?,1)",
+            (tconst, title, n))
+    for ep in (1, 2):
+        stem = "Pirates · 1999/Pirates · 1999 - S01E%02d - E%d" % (ep, ep)
+        add(ep * 10, "tt1", stem + ".mkv", ep, 1920, 1080, 1500)
+        add(ep * 10 + 1, "tt1", stem + " [Uncropped 480p].mkv", ep, 640, 480,
+            1480)
+        add(ep * 10 + 2, "tt1", stem + " [Uncropped 1080p Upscale].mkv", ep,
+            1440, 1080, 1481)
+    add(30, "tt1", "Pirates · 1999/Pirates · 1999 - S01E03 - E3.mkv", 3, 1920,
+        1080, 1500)
+    add(40, "tt2", "Silent · 1999/a/Silent - S01E01.mkv", 1, 1920, 1080, 1400)
+    add(41, "tt2", "Silent · 1999/b/Silent - S01E01.mkv", 1, 1440, 1080, 1400)
+    add(50, "tt3", "Twins · 1999/a/Twins - S01E01.mkv", 1, 1920, 1080, 1400)
+    add(51, "tt3", "Twins · 1999/b/Twins - S01E01.mkv", 1, 1920, 1080, 1400)
+    for con in (loc, mat):
+        con.commit()
+        con.close()
+    return folder
+
+
+def episode_version_checks(mw, state):
+    """§9.7d — cropped and uncropped episodes switch like 4K on a film."""
+    section("versions — cropped and uncropped episodes (§9.7d)")
+    from app import tiles as TL
+    from app.library import Library
+    from app.local_data.match import versions as V
+    from app.preferences import Preferences
+    from app.profile import UserProfile
+    from app.tidy_names import DUPLICATE, LOWER_COPY, TidyNames, TidyTv
+    from app.tiles import TileRow as _TileRow
+
+    # -- what a name and a shape say ----------------------------------------
+    check("a name's brackets and its folder are read, an episode's title is "
+          "not",
+          V.crop_from_name("S/S - S01E01 - A [Uncropped 480p].mkv")
+          == V.UNCROPPED
+          and V.crop_from_name("Ep 001-206 Uncropped (480p)/x.mkv")
+          == V.UNCROPPED
+          and V.crop_from_name("S/S - S01E01 - A (Cropped).mkv") == V.CROPPED
+          and V.crop_from_name("S/S - S01E01 - Cropped Out.mkv") == "")
+
+    def row(file_id, w, h, name="x.mkv"):
+        return {"file_id": file_id, "rel_path": name, "width": w, "height": h}
+    check("one shape is never guessed at",
+          V.crop_labels([row(1, 1440, 1080), row(2, 640, 480)])
+          == {1: "", 2: ""})
+    check("two shapes are: the wide one is the crop",
+          V.crop_labels([row(1, 1920, 1080), row(2, 640, 480)])
+          == {1: V.CROPPED, 2: V.UNCROPPED})
+    check("and a name outranks that rule",
+          V.crop_labels([row(1, 1920, 1080),
+                         row(2, 640, 480, "x [Cropped].mkv")])
+          == {1: V.UNCROPPED, 2: V.CROPPED})
+
+    # -- the library's answer ------------------------------------------------
+    folder = _build_version_library(state["sandbox"] / "versions")
+    lib = Library(data_dir=str(folder))
+    lib.open()
+    detail = lib.detail("tt1")
+    check("three buttons, with the real number",
+          [c.label() for c in detail.copies]
+          == ["1080p Cropped", "1080p Uncropped", "480p Uncropped"])
+    check("each episode is listed once, and counted once",
+          [e[1] for e in detail.episodes] == [1, 2, 3]
+          and detail.item.episode_count == 3)
+    check("each button is one run through the show, falling back where an "
+          "episode has one version",
+          [[e.file_id for e in lib.play_entries("tt1", c.file_ids)]
+           for c in detail.copies]
+          == [[10, 20, 30], [12, 22, 30], [11, 21, 30]])
+    check("names that say nothing are told apart by shape",
+          [c.label() for c in lib.detail("tt2").copies]
+          == ["1080p Cropped", "1080p Uncropped"])
+    twins = lib.detail("tt3")
+    check("two identical files are not versions, and stay as they were",
+          not twins.versions and len(twins.episodes) == 2
+          and [c.label() for c in twins.copies] == ["1080p ×2"])
+
+    # -- the profile and the band -------------------------------------------
+    path = folder / "profiles.json"
+    profile = UserProfile(path=path)
+    profile.load()
+    heard = []
+    profile.profile_changed.connect(lambda: heard.append(1))
+    prefs = Preferences(folder / "preferences.json")
+    lib.set_crop_swapped(prefs.is_crop_swapped)
+
+    def described(media_id):
+        return lib.detail(media_id).with_profile(
+            False, profile.resume_position(media_id),
+            profile.resume_file_id(media_id),
+            chosen_version=profile.version_choice(media_id))
+
+    def write(media_id, key):
+        if key == TL.VERSION_SWAP_KEY:
+            prefs.toggle_crop_swapped(media_id)
+        else:
+            profile.set_version_choice(media_id, key)
+    item = lib.detail("tt1").item
+
+    def opened():
+        r = _TileRow("Versions", [item])
+        r.set_detail_for(described)
+        r.version_requested.connect(write)
+        r.set_open(0)
+        return r, r.highlight
+
+    def lit(band):
+        return [b.label() for b in band._bubbles if b.is_selected()]
+    trow, band = opened()
+    band._on_episode_cell(1)
+    check("the band opens cropped",
+          lit(band) == ["1080p Cropped"] and band.selected_episode()[3] == 20)
+    check("three version buttons stop short of the credits",
+          band._bubbles[-1].geometry().right() < band._zones.credit_x)
+    band._bubbles[2].clicked.emit()
+    check("a press switches the file and keeps the episode",
+          lit(band) == ["480p Uncropped"]
+          and band.selected_episode()[:2] == (1, 2)
+          and band.play_form().episode_file_id == 21)
+    check("it is remembered without rebuilding the page under the press",
+          profile.version_choice("tt1") == "uncropped|sd|" and not heard)
+    band._on_episode_cell(2)
+    check("an episode with one version shows that one, plainly",
+          lit(band) == ["1080p"] and len(band._bubbles) == 1
+          and band.play_form().episode_file_id == 30)
+    band._bubbles[0].clicked.emit()
+    band._on_episode_cell(0)
+    check("and pressing it does not lose the choice",
+          lit(band) == ["480p Uncropped"]
+          and band.play_form().episode_file_id == 11)
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    band.grab().save(str(SHOTS / "26_episode_versions.png"))
+    trow.deleteLater()
+    again = UserProfile(path=path)
+    again.load()
+    check("the choice survives a restart",
+          again.version_choice("tt1") == "uncropped|sd|")
+
+    # -- playing it ----------------------------------------------------------
+    held = mw.library, mw.profile
+    asked = []
+    real_open = mw.player_page.open_playback
+    mw.player_page.open_playback = asked.append
+    page = mw.pages.currentWidget()
+    try:
+        mw.library, mw.profile = lib, profile
+        mw.play_title("tt1")
+        check("a play that names no version opens the remembered one, and "
+              "next stays on it",
+              [e.file_id for e in asked[-1].entries] == [11, 21, 30])
+        profile.set_resume("tt1", 600.0, 20)       # paused cropped, episode 2
+        mw.play_title("tt1")
+        check("a pause in one version resumes in the other, same place",
+              asked[-1].entry_index == 1 and asked[-1].position_s == 600.0)
+        profile.set_resume("tt1", 1495.0, 20)
+        mw.play_title("tt1")
+        check("but never past the end of the shorter one",
+              asked[-1].position_s == 1450.0)
+    finally:
+        mw.library, mw.profile = held
+        mw.player_page.open_playback = real_open
+        mw.pages.setCurrentWidget(page)
+        mw.picture_queue.suspend(False)
+
+    # -- the correction ------------------------------------------------------
+    trow, band = opened()
+    check("Resume is said about the episode whichever version was paused",
+          band.resumed_here() and band.selected_episode()[:2] == (1, 2))
+    check("the more menu grows its one conditional row",
+          [k for k, _ in band.more_menu.rows()][-1]
+          == TL.MORE_VERSION_SWAP_KEY
+          and len(band.more_menu.rows()) == theme.MOD_MORE_MAX_ROWS)
+    band._on_more_row(TL.MORE_VERSION_SWAP_KEY)
+    check("Swap crop labels turns them round, on the same episode",
+          sorted(b.label() for b in band._bubbles)
+          == ["1080p Cropped", "1080p Uncropped", "480p Cropped"]
+          and band.selected_episode()[:2] == (1, 2))
+    reread = Preferences(folder / "preferences.json")
+    reread.load()
+    check("it is kept, and a second press undoes it",
+          reread.is_crop_swapped("tt1")
+          and prefs.toggle_crop_swapped("tt1")
+          and not prefs.is_crop_swapped("tt1"))
+    trow.deleteLater()
+
+    # -- Tidy Names ----------------------------------------------------------
+    tv = {c.old_rel: c for c in TidyTv(TidyNames(str(folder))).changes()
+          if c.scope == "file"}
+    held_rows = sorted(k for k, c in tv.items() if c.held)
+    check("exact duplicates are held; no cropped, uncropped or 480p copy is",
+          held_rows == ["Twins · 1999/a/Twins - S01E01.mkv",
+                        "Twins · 1999/b/Twins - S01E01.mkv"])
+    check("a silent pair is named by its shape instead of being held",
+          any("[Uncropped 1080p]" in c.new_rel or "[Cropped 1080p]"
+              in c.new_rel for c in tv.values() if "Silent" in c.old_rel))
+    films, _root = _build_tidy_sandbox(state["sandbox"] / "tidy_crops", [
+        (1, "Heat · 1995.mkv", "Heat", 1995, "1080p", 6000000000),
+        (2, "Heat · 1995 [Uncropped].mp4", "Heat", 1995, "720p", 1300000000),
+        (3, "Rocky · 1976.mkv", "Rocky", 1976, "1080p", 6000000000),
+        (4, "Rocky · 1976.mp4", "Rocky", 1976, "1080p", 1300000000),
+        (5, "Jaws · 1975.mkv", "Jaws", 1975, "1080p", 6000000000),
+        (6, "Jaws · 1975.mp4", "Jaws", 1975, "720p", 1300000000),
+    ])
+    con = sqlite3.connect(str(folder.parent / "tidy_crops" / "local_data.db"))
+    con.execute("UPDATE local_file SET width=1920, height=1080")
+    con.execute("UPDATE local_file SET width=1440 WHERE file_id=4")
+    con.commit()
+    con.close()
+    spare = {c.file_id: c.resolution_pair_role
+             for c in TidyNames(str(films)).changes()
+             if c.change_kind == DUPLICATE}
+    check("a film's cropped and uncropped copies are neither spares nor "
+          "duplicates; a plain 720p still is",
+          set(spare) == {5, 6} and spare[6] == LOWER_COPY)
+
+
 def tidy_resolution_pair_checks(state):
     """§23.4b — a 1080p beside a 720p of one film: keeper above, surplus below.
 
@@ -10996,7 +11245,7 @@ def tidy_resolution_pair_checks(state):
     check("a 720p beside only a 4K is not flagged — the pair is 1080p/720p, "
           "as asked",
           not any(c.title_text == "Alien" for c in changes))
-    check("two 1080ps and a 720p: no keeper, so no caution — all three red",
+    check("two 1080ps and a 720p: no keeper, so no caution — two red, one spare",
           [role.get(n) for n in ("Rocky · 1976.mkv", "Rocky · 1976.mp4",
                                  "Rocky · 1976.avi")]
           == ["", "", LOWER_COPY]
@@ -11021,13 +11270,13 @@ def tidy_resolution_pair_checks(state):
     lower = next(c for c in dup if c.resolution_pair_role == LOWER_COPY)
     plain = next(c for c in dup if c.current_rel_path == "Rocky · 1976.mkv")
     check("caution is its own role, distinct from accent and destructive",
-          len({theme.CAUTION_BASE, theme.ACCENT_BASE,
-               theme.DESTRUCTIVE_BASE}) == 3)
-    check("diamond and figure: caution above, destructive below",
+          len({theme.CAUTION_BASE, theme.ACCENT_BASE, theme.SPARE_BASE,
+               theme.DESTRUCTIVE_BASE}) == 4)
+    check("diamond and figure: caution above, spare below",
           RenameRow.mark_ink(higher) == theme.CAUTION_BASE
           and RenameRow.figure_ink(higher) == theme.CAUTION_BASE
-          and RenameRow.mark_ink(lower) == theme.DESTRUCTIVE_BASE
-          and RenameRow.figure_ink(lower) == theme.DESTRUCTIVE_BASE)
+          and RenameRow.mark_ink(lower) == theme.SPARE_BASE
+          and RenameRow.figure_ink(lower) == theme.SPARE_BASE)
     check("a same-resolution duplicate keeps its old look — red diamond, "
           "plain figure",
           RenameRow.mark_ink(plain) == theme.DESTRUCTIVE_BASE
@@ -11046,7 +11295,7 @@ def tidy_resolution_pair_checks(state):
                               int(theme.SET_ROW_H / 2.0)).name().lower()
     check("the painted diamonds are amber above and red below",
           diamond_pixel(higher) == theme.CAUTION_BASE.lower()
-          and diamond_pixel(lower) == theme.DESTRUCTIVE_BASE.lower())
+          and diamond_pixel(lower) == theme.SPARE_BASE.lower())
 
 
 def _build_tidy_sandbox(folder, files=None):
@@ -11221,6 +11470,7 @@ def tidy_names_checks(mw, state):
           win.header_note() == "4 would change · 7 held")
 
     tidy_resolution_pair_checks(state)
+    episode_version_checks(mw, state)
 
     section("tidy names — the preview says what will change")
     punctuation = [c for c in win.changes

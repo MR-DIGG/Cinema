@@ -758,7 +758,7 @@ class Run:
                 # is what ``added_at`` falls back to when the previous library
                 # has never seen the title, and without it "Recently added"
                 # orders four thousand titles by a single shared instant.
-                "SELECT file_id, root_id, rel_path, duration_s, width, "
+                "SELECT file_id, root_id, rel_path, duration_s, width, height, "
                 "       resolution_class, hdr_format, size_bytes, mtime_ns "
                 "  FROM local_file "
                 " WHERE presence = 'present' AND probe_status = 'ok'"
@@ -1046,6 +1046,15 @@ class Run:
             finally:
                 seasons_lookup.close()
             self._resolve_episode_ids(placements, titles, episodes_of)
+
+            by_id = {r["file_id"]: r for r in files}
+            for members in placements.values():
+                for f in members:
+                    row = by_id.get(f["file_id"])
+                    if row is not None:
+                        f["rel_path"] = row["rel_path"]
+                        f["height"] = row["height"]
+                        f["duration_s"] = row["duration_s"]
 
             now = store.utc_now()
             written = match_write.write_titles(

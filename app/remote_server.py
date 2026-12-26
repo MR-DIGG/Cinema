@@ -954,14 +954,21 @@ class _Api:
                 raise RemoteError(404, "not in the library")
             detail = page.title_detail(media_id)
             copies = []
-            for c in (detail.copies if detail else ()):
+            # §9.7d: the version this account chose leads, because a client
+            # opens on the first; and the episodes name that version's files.
+            leading = detail.copy_to_open(detail.resume_file_id) \
+                if detail is not None and detail.versions else None
+            for c in sorted(detail.copies if detail else (),
+                            key=lambda c: leading is not None
+                            and c is not leading):
                 copies.append({
                     "label": c.label(), "resolution_class": c.resolution_class,
                     "hdr_format": c.hdr_format, "file_count": int(c.file_count),
                     "file_ids": [int(f) for f in c.file_ids],
                 })
             episodes = [{"season": s, "episode": e, "title": t or "",
-                         "file_id": int(f)}
+                         "file_id": int(detail.file_in(f, leading.file_ids)
+                                        if leading is not None else f)}
                         for s, e, t, f in (detail.episodes if detail else ())]
             credits = [{"name": n, "label": l, "nconst": k}
                        for n, l, k in (detail.credits if detail else [])]
@@ -994,7 +1001,10 @@ class _Api:
                 # 2026-09-07: which file the position is into — the band's
                 # picker opens on this episode, and "Resume" is said only
                 # about it (TitleDetail.resume_file_id).
-                "resume_file_id": (int(detail.resume_file_id)
+                "resume_file_id": (int(detail.file_in(
+                                       detail.resume_file_id,
+                                       leading.file_ids if leading is not None
+                                       else ()))
                                    if detail is not None
                                    and detail.resume_file_id is not None
                                    else None),
@@ -1113,17 +1123,18 @@ class _Api:
             if body.get("start_over"):
                 p.clear_resume(media_id)
             file_ids = [int(f) for f in (body.get("file_ids") or ())]
-            if not file_ids and detail.copies:
-                file_ids = list(detail.copies[0].file_ids)
-                paused = p.resume_file_id(media_id)
-                if paused is not None:
-                    for copy in detail.copies:
-                        if paused in copy.file_ids:
-                            file_ids = list(copy.file_ids)
-                            break
+            if not file_ids:
+                copy = replace(detail, chosen_version=p.version_choice(
+                    media_id)).copy_to_open(p.resume_file_id(media_id))
+                file_ids = list(copy.file_ids) if copy is not None else []
+            else:
+                for copy in detail.copies:
+                    if copy.version_key and \
+                            set(copy.file_ids) == set(file_ids):
+                        p.set_version_choice(media_id, copy.version_key)
             entries = lib.play_entries(media_id, tuple(file_ids))
             entry_index, position_s = 0, 0.0
-            paused = p.resume_file_id(media_id)
+            paused = detail.file_in(p.resume_file_id(media_id), file_ids)
             # 2026-09-07 — ``MainWindow.play_title``'s PlayForm rule: the
             # band's picker names the episode (``file_id``); that entry
             # opens, resuming only when it is the one the resume is into.
@@ -1132,6 +1143,7 @@ class _Api:
                 wanted = int(wanted) if wanted is not None else None
             except (TypeError, ValueError):
                 wanted = None
+            wanted = detail.file_in(wanted, file_ids)
             if wanted is not None and not any(e.file_id == wanted
                                               for e in entries):
                 wanted = None
@@ -1151,6 +1163,10 @@ class _Api:
             if position_s <= 0 and wanted is None and \
                     detail.item.media_kind != "tv":
                 position_s = p.resume_position(media_id)
+            if entries and paused != p.resume_file_id(media_id) \
+                    and entries[entry_index].duration_s:
+                position_s = min(position_s, max(
+                    0.0, entries[entry_index].duration_s - 30.0))
             if entries:
                 self.w.profile.record_watched(MediaRef(
                     media_id=media_id, media_title=detail.item.title_text,
