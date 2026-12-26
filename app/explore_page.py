@@ -534,6 +534,7 @@ class ExplorePage(QWidget):
     pictures_wanted = Signal(tuple)
     title_picture_chosen = Signal(str, int, float, str)
     title_picture_discarded = Signal(str, int, float)
+    title_version_requested = Signal(str, str)      # §9.7d
 
     # State the page holds (§9.8).  Whether it survives leaving the page is
     # still undecided, so it lives here and nowhere else — there is no
@@ -632,6 +633,8 @@ class ExplorePage(QWidget):
         self.title_band.tags_requested.connect(self.title_tags_requested)
         self.title_band.picture_chosen.connect(self.title_picture_chosen)
         self.title_band.picture_discarded.connect(self.title_picture_discarded)
+        self.title_band.version_requested.connect(self.title_version_requested)
+        self.title_band.highlight.set_detail_for(self.title_detail)
         self.title_band.set_tags_for(self.title_tags)
         self.title_band.set_logged_for(self.title_logged)
         self.title_band.set_strip_source_for(self.title_strip_source)
@@ -1482,6 +1485,7 @@ class ExplorePage(QWidget):
             row.tags_requested.connect(self.title_tags_requested)
             row.picture_chosen.connect(self.title_picture_chosen)
             row.picture_discarded.connect(self.title_picture_discarded)
+            row.version_requested.connect(self.title_version_requested)
             # A tile accepts its own press, so the page never sees it and the
             # click-away dismissal below would not fire.  Dismiss here instead.
             row.tile_clicked.connect(self.close_menus)
@@ -1694,7 +1698,8 @@ class ExplorePage(QWidget):
         return detail.with_profile(
             in_watchlist=self._profile.in_watchlist(media_id),
             resume_s=self._profile.resume_position(media_id),
-            resume_file_id=self._profile.resume_file_id(media_id))
+            resume_file_id=self._profile.resume_file_id(media_id),
+            chosen_version=self._profile.version_choice(media_id))
 
     def _close_other_highlights(self, keep):
         # §9.7 leaves "does opening one close another" open.  One at a time:

@@ -37,7 +37,7 @@ from .widgets import (FacetButton, HexButton, TextAction, diamond, draw_text,
 #: One line each, saying what the class IS rather than restating its name.
 #: A display table, so rewording a phrase never touches a row (§17.4).
 KIND_NOTE = {
-    DUPLICATE: "held back — a second copy, or a 720p beside its 1080p",
+    DUPLICATE: "held back — red is a second copy, orange a 720p spare",
     HELD: "held back — two files cannot share one name",
     "a different title": "the name and the match disagree about what this is",
     "a word or two": "a word gained, lost or corrected",
@@ -175,12 +175,15 @@ class RenameRow(FacetButton):
     @staticmethod
     def mark_ink(change) -> str:
         """The tick diamond's colour.  A held row's is the destructive hue —
-        except the higher copy of a 1080p/720p pair, the one worth keeping,
-        which takes the caution hue so the pair reads keep-above-go (§23.4b)."""
+        except on a 1080p/720p pair, where the higher copy, the one worth
+        keeping, takes the caution hue and the lower the spare hue, so the
+        pair reads keep-above-go and neither reads as an exact duplicate
+        (§23.4b)."""
         role = getattr(change, "resolution_pair_role", "")
         if change.held:
-            return (theme.CAUTION_BASE if role == HIGHER_COPY
-                    else theme.DESTRUCTIVE_BASE)
+            return {HIGHER_COPY: theme.CAUTION_BASE,
+                    LOWER_COPY: theme.SPARE_BASE}.get(
+                        role, theme.DESTRUCTIVE_BASE)
         return theme.ACCENT_BASE if change.ticked else ""
 
     @staticmethod
@@ -192,7 +195,7 @@ class RenameRow(FacetButton):
         if role == HIGHER_COPY:
             return theme.CAUTION_BASE
         if role == LOWER_COPY:
-            return theme.DESTRUCTIVE_BASE
+            return theme.SPARE_BASE
         return theme.TEXT_TERTIARY
 
     def _before(self, change) -> str:

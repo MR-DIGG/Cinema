@@ -33,7 +33,7 @@ like anything else, and there is no frame in which geometry and scroll
 position have to be changed together.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import Qt, QPointF, QRect, QRectF, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPen,
@@ -815,12 +815,13 @@ class FormatBubble(FacetButton):
     below.
     """
 
-    def __init__(self, label: str, parent=None):
+    def __init__(self, label: str, parent=None, pad: int = None):
         super().__init__(parent)
         self._label = label
         self._selected = False
+        pad = theme.HL_BUBBLE_PAD if pad is None else pad
         width = round(text_width(label, theme.T_MICRO)
-                      + 2 * (theme.HL_BUBBLE_PAD + theme.HL_BUBBLE_NOTCH))
+                      + 2 * (pad + theme.HL_BUBBLE_NOTCH))
         self.setFixedSize(width, theme.HIT_MIN)
         self.setAccessibleName(label)
 
@@ -1413,6 +1414,13 @@ MORE_MULTI_PLAY_KEY = "multi_play"
 #: than no window.  Reframing a tile picture wants Window 7 to learn a shape,
 #: which is its own patch.
 MORE_TILE_PICTURE_KEY = "tile_picture"
+#: §9.7d, the fourth and last row there is room for, and it is only there on a
+#: title with cropped and uncropped episodes: the correction for a file whose
+#: name says nothing and whose shape misled the app.
+MORE_VERSION_SWAP_KEY = "swap_versions"
+#: What ``version_requested`` carries for that row.  Never a version key —
+#: those always hold two bars.
+VERSION_SWAP_KEY = "+swap"
 
 
 class MoreMenu(FlyoutMenu):
@@ -1446,10 +1454,16 @@ class MoreMenu(FlyoutMenu):
     ROWS = ((MORE_OVERWRITE_KEY, "Overwrite"),
             (MORE_MULTI_PLAY_KEY, "Multi play"),
             (MORE_TILE_PICTURE_KEY, "Use as tile picture"))
-    assert len(ROWS) <= theme.MOD_MORE_MAX_ROWS
+    SWAP_ROW = (MORE_VERSION_SWAP_KEY, "Swap crop labels")
+    assert len(ROWS) + 1 <= theme.MOD_MORE_MAX_ROWS
 
     def __init__(self, parent=None):
         super().__init__(self.ROWS, theme.MOD_MORE_W, parent)
+
+    def set_swappable(self, on: bool):
+        rows = self.ROWS + ((self.SWAP_ROW,) if on else ())
+        if list(rows) != list(self.rows()):
+            self.set_rows(rows)
 
 
 @dataclass(frozen=True)
@@ -1525,6 +1539,9 @@ class HighlightPanel(QWidget):
     #: scale-and-save away from it with no ffmpeg at all.
     picture_chosen = Signal(str, int, float, str)
     picture_discarded = Signal(str, int, float)   # media_id, file_id, seconds
+    #: §9.7d.  media_id and a ``TitleCopy.version_key`` the household just
+    #: picked, or ``VERSION_SWAP_KEY`` for "these labels are backwards".
+    version_requested = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1559,6 +1576,9 @@ class HighlightPanel(QWidget):
         #: bubble's copy, and for a series its first episode) is the same one
         #: WATCH uses, so it belongs beside WATCH's own lookup and not here.
         self._strip_source_for = None
+        #: ``media_id -> TitleDetail``, for the one moment the band's facts
+        #: change under it: the crop labels were swapped (§9.7d).
+        self._detail_for = None
         #: The picker's selection, **panel-local and forgotten on close**.
         #: ``_season`` is a real season number; ``_episode`` is an index into
         #: that season's packed list.  Keeping it here rather than in
@@ -1663,7 +1683,7 @@ class HighlightPanel(QWidget):
         if chosen is None:
             return True
         return detail.resume_file_id is not None and \
-            int(chosen[3]) == int(detail.resume_file_id)
+            detail.same_episode(chosen[3], detail.resume_file_id)
 
     def set_tags_for(self, tags_for):
         """Late-bind what answers "what does the household say about this".
@@ -1797,6 +1817,11 @@ class HighlightPanel(QWidget):
                 self.picture_chosen.emit(self._media_id, source.file_id,
                                          at_s, frame)
             return
+        if key == MORE_VERSION_SWAP_KEY:
+            self._close_modify_menu()
+            self.version_requested.emit(self._media_id, VERSION_SWAP_KEY)
+            self._reload_versions()
+            return
         if key != MORE_OVERWRITE_KEY:
             return
         self.more_menu.hide()
@@ -1896,9 +1921,9 @@ class HighlightPanel(QWidget):
         self.still.set_wash_index(getattr(item, "wash_index", 0) if item else 0)
         self.still.set_stills(())
 
-        copies = detail.copies if detail is not None else ()
-        self._copy = copies[0] if copies else None
-        self._rebuild_bubbles(copies)
+        self._copy = self._first_copy(detail)
+        self._rebuild_bubbles()
+        self.more_menu.set_swappable(self._has_crops(detail))
         self._rebuild_rows(detail)
 
         self._relabel_actions()
@@ -1925,7 +1950,42 @@ class HighlightPanel(QWidget):
         season = self._detail.episodes_in(self._season)
         if not (0 <= self._episode < len(season)):
             return None
-        return season[self._episode]
+        row = season[self._episode]
+        # §9.7d: the row is the episode, and the bubble says which of its
+        # files.  Same number and name either way.
+        file_ids = getattr(self._copy, "file_ids", ()) or ()
+        if self._detail.versions and file_ids:
+            return row[:3] + (self._detail.file_in(row[3], file_ids),)
+        return row
+
+    @staticmethod
+    def _first_copy(detail):
+        """The bubble a band opens on: the version this account chose, and
+        otherwise the leading one, as ever."""
+        if detail is None or not detail.copies:
+            return None
+        if detail.versions:
+            return detail.copy_to_open(detail.resume_file_id)
+        return detail.copies[0]
+
+    @staticmethod
+    def _has_crops(detail) -> bool:
+        return any(key.split("|")[0]
+                   for named in (detail.versions.values() if detail else ())
+                   for key in named)
+
+    def set_detail_for(self, detail_for):
+        self._detail_for = detail_for
+
+    def _reload_versions(self):
+        """The crop labels were swapped: re-read, and stay on the episode."""
+        detail = (self._detail_for(self._media_id)
+                  if self._detail_for is not None else None)
+        if detail is None:
+            return
+        self._detail = detail
+        self._copy = self._first_copy(detail)
+        self._after_episode_change()
 
     def _reset_picker(self, detail):
         """Point the picker at the lowest-numbered owned episode of the lowest
@@ -2032,6 +2092,8 @@ class HighlightPanel(QWidget):
         show one episode's pictures under another's name.
         """
         self._relabel_picker()
+        if self._detail is not None and self._detail.versions:
+            self._rebuild_bubbles()
         self._relabel_actions()
         self._layout_actions()
         self._meta = self._meta_now()
@@ -2183,16 +2245,56 @@ class HighlightPanel(QWidget):
         self.still.stop_ride()
         self.still.set_bin_live(False)
 
-    def _rebuild_bubbles(self, copies):
+    def _bubble_copies(self) -> tuple:
+        """The bubbles for what the picker is on.
+
+        Every form of the title, except on a title with versions (§9.7d):
+        there an episode shows the versions IT has, and an episode with one
+        file shows that file's plain form — ``1080p`` and no crop, because
+        there is nothing to choose.
+        """
+        detail = self._detail
+        if detail is None:
+            return ()
+        chosen = self.selected_episode()
+        if not detail.versions or chosen is None:
+            return detail.copies
+        named = detail.versions.get(chosen[3])
+        if named:
+            return tuple(c for c in detail.copies if c.version_key in named)
+        text = detail.plain_labels.get(chosen[3])
+        return (replace(self._copy, version_label=text),) if text else ()
+
+    def _is_on(self, copy) -> bool:
+        """Is this bubble what WATCH would open?  By the FILE on a title with
+        versions: the chosen version may not exist for this episode, and then
+        the bubble of the one standing in for it is the lit one."""
+        chosen = self.selected_episode()
+        if self._detail is None or not self._detail.versions \
+                or chosen is None:
+            return copy is self._copy
+        named = self._detail.versions.get(chosen[3])
+        return named is None or named.get(copy.version_key) == chosen[3]
+
+    def _rebuild_bubbles(self, copies=None):
         for b in self._bubbles:
             b.setParent(None)
             b.deleteLater()
         self._bubbles = []
         x = theme.HL_INFO_X
+        copies = self._bubble_copies() if copies is None else copies
+        # Three version labels at full padding run into the credits column at
+        # the reference width (§9.7d), so a row that would not fit is drawn
+        # with less air inside each bubble.  The words are never cut.
+        width = sum(text_width(c.label(), theme.T_MICRO)
+                    + 2 * (theme.HL_BUBBLE_PAD + theme.HL_BUBBLE_NOTCH)
+                    for c in copies) + theme.HL_BUBBLE_GAP * (len(copies) - 1)
+        room = self._zones.credit_x - theme.HL_GUTTER - x
+        pad = theme.HL_BUBBLE_PAD if width <= room else theme.SP_XS
         for copy in copies:
-            b = FormatBubble(copy.label(), self)
+            b = FormatBubble(copy.label(), self, pad)
             b.move(x, theme.HL_PAD + theme.HL_BUBBLE_HIT_TOP)
-            b.set_selected(copy is self._copy)
+            b.set_selected(self._is_on(copy))
             # ``_=False`` sinks ``clicked``'s ``checked`` bool.  Without it
             # Qt hands that bool to ``c`` and ``_choose(False)`` poisons
             # ``_copy`` -- the swap did nothing on screen and WATCH silently
@@ -2211,11 +2313,17 @@ class HighlightPanel(QWidget):
         if this copy has been looked at before, so switching back and forth is
         instant after the first time.
         """
-        if copy is self._copy:
+        # The second half is §9.7d's lone bubble, which is a label and not a
+        # choice: it must not become the version the next episode opens on.
+        detail = self._detail
+        if copy is self._copy or (detail is not None and detail.versions
+                                  and copy not in detail.copies):
             return
         self._copy = copy
         for b in self._bubbles:
             b.set_selected(b.label() == copy.label())
+        if copy.version_key:
+            self.version_requested.emit(self._media_id, copy.version_key)
         self.still.set_stills(())
         self._start_stills()
 
@@ -2428,6 +2536,9 @@ class TitleBand(QWidget):
     #: scale-and-save away from it with no ffmpeg at all.
     picture_chosen = Signal(str, int, float, str)
     picture_discarded = Signal(str, int, float)   # media_id, file_id, seconds
+    #: §9.7d.  media_id and a ``TitleCopy.version_key`` the household just
+    #: picked, or ``VERSION_SWAP_KEY`` for "these labels are backwards".
+    version_requested = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2457,6 +2568,7 @@ class TitleBand(QWidget):
         self.highlight.tags_requested.connect(self.tags_requested)
         self.highlight.picture_chosen.connect(self.picture_chosen)
         self.highlight.picture_discarded.connect(self.picture_discarded)
+        self.highlight.version_requested.connect(self.version_requested)
         self._open = False
         self.setFixedHeight(0)
         self.hide()
@@ -2640,6 +2752,9 @@ class TileRow(QWidget):
     #: scale-and-save away from it with no ffmpeg at all.
     picture_chosen = Signal(str, int, float, str)
     picture_discarded = Signal(str, int, float)   # media_id, file_id, seconds
+    #: §9.7d.  media_id and a ``TitleCopy.version_key`` the household just
+    #: picked, or ``VERSION_SWAP_KEY`` for "these labels are backwards".
+    version_requested = Signal(str, str)
 
     @classmethod
     def from_rail(cls, rail, parent=None, **kwargs):
@@ -2683,6 +2798,7 @@ class TileRow(QWidget):
         had a library.  Refills an open band so it cannot show a title
         described one way beside rails described another."""
         self._detail_for = detail_for
+        self.highlight.set_detail_for(detail_for)
         if self.is_open():
             self._fill_highlight(self._open_index)
 
@@ -2790,7 +2906,9 @@ class TileRow(QWidget):
         self.highlight.tags_requested.connect(self.tags_requested)
         self.highlight.picture_chosen.connect(self.picture_chosen)
         self.highlight.picture_discarded.connect(self.picture_discarded)
+        self.highlight.version_requested.connect(self.version_requested)
         self.highlight.set_tags_for(tags_for)
+        self.highlight.set_detail_for(detail_for)
 
         # The clipped track.  Qt clips children to their parent, so a plain
         # child widget of exactly the track's size is the whole overflow

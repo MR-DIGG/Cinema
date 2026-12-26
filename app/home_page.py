@@ -1003,6 +1003,7 @@ class HomePage(QWidget):
     pictures_wanted = Signal(tuple)
     title_picture_chosen = Signal(str, int, float, str)
     title_picture_discarded = Signal(str, int, float)
+    title_version_requested = Signal(str, str)      # §9.7d
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1275,9 +1276,9 @@ class HomePage(QWidget):
             detail = self._library.detail(media_id)
             if detail is None or not detail.episodes:
                 return False
-            owned = {int(row[3]) for row in detail.episodes}
             first = detail.first_episode()
-            return file_id in owned and file_id != int(first[3])
+            return detail.owns_file(file_id) and \
+                not detail.same_episode(file_id, first[3])
         position_s = self._profile.resume_position(media_id)
         if position_s <= 0:
             return False
@@ -1531,7 +1532,8 @@ class HomePage(QWidget):
         return detail.with_profile(
             in_watchlist=self._profile.in_watchlist(media_id),
             resume_s=self._profile.resume_position(media_id),
-            resume_file_id=self._profile.resume_file_id(media_id))
+            resume_file_id=self._profile.resume_file_id(media_id),
+            chosen_version=self._profile.version_choice(media_id))
 
     def _on_top4_rank(self, rank: int):
         """A Top 4 slot was pressed — the legend words or the triangle.
@@ -1623,6 +1625,7 @@ class HomePage(QWidget):
         row.tags_requested.connect(self.title_tags_requested)
         row.picture_chosen.connect(self.title_picture_chosen)
         row.picture_discarded.connect(self.title_picture_discarded)
+        row.version_requested.connect(self.title_version_requested)
         row.set_tags_for(self.title_tags)
         row.set_logged_for(self.title_logged)
         row.set_strip_source_for(self.title_strip_source)

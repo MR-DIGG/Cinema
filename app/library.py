@@ -50,17 +50,19 @@ the library to be unavailable.  The ``ATTACH`` arrives with playback.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 import random
 import sqlite3
 import zlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
 from . import theme
+from .local_data.match import versions as episode_versions
 from .local_data.match.parse import normalise, normalise_words
 from .local_data.search_names import SOURCE_ORDER
 
@@ -507,6 +509,12 @@ class TitleCopy:
     hdr_format: str = ""
     file_count: int = 1
     file_ids: tuple = ()
+    #: §9.7d — set when the title holds episodes in more than one version
+    #: (cropped and uncropped).  Then ``file_ids`` is a whole RUN of the
+    #: series, one file per episode, so *next* stays on the version and an
+    #: episode with only one version is in every run.
+    version_key: str = ""
+    version_label: str = ""
 
     #: Most capable first.  A bare ``sorted`` on the class name would put 4k
     #: after 1080p, which is the wrong end of the list to lead with.
@@ -519,6 +527,8 @@ class TitleCopy:
     def label(self) -> str:
         """``4K HDR10`` · ``1080p ×58``.  The count only appears when there is
         more than one file behind the bubble, because ``×1`` says nothing."""
+        if self.version_label:
+            return self.version_label
         parts = [(self.resolution_class or "?").replace("4k", "4K")]
         if self.hdr_format:
             parts.append(self.hdr_format)
@@ -721,10 +731,67 @@ class TitleDetail:
     #: into — for a series, the episode the household is up to.  The band's
     #: picker opens on it (§9.7), and "Resume" is only ever said about it.
     resume_file_id: int = None
+    #: §9.7d.  ``{file_id: {version_key: file_id}}`` for every file of an
+    #: episode held in more than one version — each file maps to the whole
+    #: set, its own included.  Empty for a title with no such episode, which
+    #: is nearly all of them, and everything below then does nothing.
+    versions: dict = field(default_factory=dict)
+    #: What the one bubble says on an episode of such a title that has only
+    #: one version: ``{file_id: "1080p"}``.
+    plain_labels: dict = field(default_factory=dict)
+    #: The profile's: which version this account last chose here, or "".
+    chosen_version: str = ""
+
+    # ------------------------------------------------- §9.7d's versions
+    def file_in(self, file_id, file_ids):
+        """``file_id``, or the same episode's file inside ``file_ids``."""
+        if file_id is None or file_id in file_ids:
+            return file_id
+        for other in self.versions.get(int(file_id), {}).values():
+            if other in file_ids:
+                return other
+        return file_id
+
+    def same_episode(self, a, b) -> bool:
+        if a is None or b is None:
+            return False
+        return int(a) == int(b) or \
+            int(b) in self.versions.get(int(a), {}).values()
+
+    def owns_file(self, file_id) -> bool:
+        return any(self.same_episode(file_id, row[3]) for row in self.episodes)
+
+    def copy_to_open(self, resume_file_id=None):
+        """The copy a play that names none opens.
+
+        The version this account chose, else the one that was paused, else
+        the leading one.  A choice wins over the paused file because it is
+        the later word: a pause on episode 207 says nothing about versions.
+        """
+        if not self.copies:
+            return None
+        if self.versions:
+            for copy in self.copies:
+                if self.chosen_version and \
+                        copy.version_key == self.chosen_version:
+                    return copy
+            paused = self.versions.get(resume_file_id, {})
+            for copy in self.copies:
+                if resume_file_id is not None and \
+                        paused.get(copy.version_key) == resume_file_id:
+                    return copy
+            return self.copies[0]
+        if resume_file_id is not None:
+            for copy in self.copies:
+                if resume_file_id in copy.file_ids:
+                    return copy
+        return self.copies[0]
 
     def with_profile(self, in_watchlist: bool, resume_s: float,
-                     resume_file_id=None) -> "TitleDetail":
+                     resume_file_id=None,
+                     chosen_version: str = "") -> "TitleDetail":
         return replace(self, in_watchlist=bool(in_watchlist),
+                       chosen_version=str(chosen_version or ""),
                        resume_s=float(resume_s or 0.0),
                        resume_file_id=(int(resume_file_id)
                                        if resume_file_id is not None
@@ -736,7 +803,7 @@ class TitleDetail:
         if self.resume_file_id is None:
             return None
         for row in self.episodes:
-            if int(row[3]) == self.resume_file_id:
+            if self.same_episode(row[3], self.resume_file_id):
                 return row
         return None
 
@@ -1275,6 +1342,7 @@ class Library(QObject):
         #: ``MainWindow`` to ``UserTags.genre_claim_pairs`` — see
         #: ``set_genre_claims``.
         self._genre_claims = None
+        self._crop_swapped = None
         #: ``media_id`` → ``StillSource`` or ``None``.  The only memo on this
         #: object, and it earns it: ``still_source`` costs two connections, the
         #: four Top 4 slots are re-described on every profile write, and both
@@ -2275,12 +2343,22 @@ class Library(QObject):
                         "          file_id", (media_id,)))
         except Exception:
             return None
+        copies, versions, plain_labels = self._episode_versions(
+            media_id, len(episodes))
+        if versions:
+            # Listed once each, by the leading version's file.
+            leading = set(copies[0].file_ids)
+            hidden = {f for f in versions if f not in leading}
+            episodes = tuple(e for e in episodes if e[3] not in hidden)
+            item = replace(item, episode_count=max(
+                0, len(file_ids) - len(hidden)))
         return TitleDetail(item=item, genres=genres, languages=languages,
                            countries=countries,
                            imdb_rating=(row["imdb_rating"] if row["imdb_rating"]
                                         else None),
                            people=people, episodes=episodes,
-                           copies=self._copies(file_ids))
+                           copies=copies or self._copies(file_ids),
+                           versions=versions, plain_labels=plain_labels)
 
     def person(self, nconst: str, scope: LibraryQuery | None = None):
         """One person, and every **owned** title they worked on — §9.11.
@@ -2372,6 +2450,89 @@ class Library(QObject):
             return con.execute(sql, params).fetchall()
         except sqlite3.Error:
             return ()
+
+    def set_crop_swapped(self, crop_swapped) -> None:
+        """``crop_swapped(media_id) -> bool``: has the household said this
+        title's cropped and uncropped labels are the wrong way round?  A
+        callable for ``set_genre_claims``'s reason."""
+        self._crop_swapped = crop_swapped
+
+    def _episode_versions(self, media_id: str, episode_count: int) -> tuple:
+        """``(copies, versions, plain_labels)`` for a title that holds an
+        episode in more than one version, else ``((), {}, {})`` — §9.7d.
+
+        The weighing is ``match.versions``' and not this module's.  Read from
+        the two files on two connections, as ``play_entries`` does.
+        """
+        nothing = ((), {}, {})
+        if episode_count < 2 or not self.local_db().is_file():
+            return nothing
+        try:
+            with self._read() as con:
+                placed = {int(r[0]): r for r in con.execute(
+                    "SELECT file_id, season_number, episode_number,"
+                    "       part_number, file_role FROM matched_title_file"
+                    " WHERE tconst = ? AND file_role IN ('main', 'episode')",
+                    (media_id,))}
+            numbered = collections.Counter(
+                (r[1], r[2], r[3]) for r in placed.values()
+                if r[1] is not None and r[2] is not None)
+            if not any(n > 1 for n in numbered.values()):
+                return nothing                 # nearly every series, cheaply
+            ids, rows = list(placed), []
+            with contextlib.closing(sqlite3.connect(
+                    self.local_db().as_uri() + "?mode=ro", uri=True)) as con:
+                for i in range(0, len(ids), self._IN_CHUNK):
+                    chunk = ids[i:i + self._IN_CHUNK]
+                    for r in con.execute(
+                            "SELECT file_id, rel_path, resolution_class,"
+                            "       hdr_format, width, height, duration_s"
+                            "  FROM local_file WHERE probe_status = 'ok'"
+                            "   AND presence = 'present'"
+                            "   AND file_id IN (%s)"
+                            % ",".join("?" * len(chunk)), chunk):
+                        m = placed[int(r[0])]
+                        rows.append({
+                            "file_id": int(r[0]), "rel_path": r[1],
+                            "resolution_class": r[2], "hdr_format": r[3],
+                            "width": r[4], "height": r[5],
+                            "duration_s": r[6], "season_number": m[1],
+                            "episode_number": m[2], "part_number": m[3]})
+        except Exception:
+            return nothing
+        found = episode_versions.episode_versions(
+            rows, bool(self._crop_swapped is not None
+                       and self._crop_swapped(media_id)))
+        if not found:
+            return nothing
+        by_id = {r["file_id"]: r for r in rows}
+        heights = collections.defaultdict(collections.Counter)
+        for keyed in found:
+            for key, file_id in keyed.items():
+                heights[key][int(by_id[file_id]["height"] or 0)] += 1
+        versioned = {f for keyed in found for f in keyed.values()}
+        # An unprobed or missing file is in no run, as ``play_entries`` would
+        # refuse it anyway.
+        single = [f for f in by_id if f not in versioned]
+        copies = []
+        for key in sorted(heights, key=episode_versions.rank):
+            run = single + [episode_versions.nearest(keyed, key)
+                            for keyed in found]
+            copies.append(TitleCopy(
+                resolution_class=key[1], hdr_format=key[2],
+                file_count=len(run), file_ids=tuple(sorted(run)),
+                version_key=episode_versions.key_text(key),
+                version_label=episode_versions.label(
+                    key, heights[key].most_common(1)[0][0])))
+        versions = {}
+        for keyed in found:
+            named = {episode_versions.key_text(k): f for k, f in keyed.items()}
+            versions.update({f: named for f in keyed.values()})
+        plain = {f: episode_versions.label(
+            ("", by_id[f]["resolution_class"], by_id[f]["hdr_format"] or ""),
+            by_id[f]["height"] or 0)
+            for f in single if by_id[f]["resolution_class"]}
+        return tuple(copies), versions, plain
 
     def _copies(self, file_ids) -> tuple:
         """The distinct forms behind a set of files, most capable first.

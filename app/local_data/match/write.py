@@ -32,7 +32,7 @@ from typing import Callable, Iterable
 from .. import schema
 from .. import store
 from ..protocol import Cancelled
-from . import wikigenre
+from . import versions, wikigenre
 from .parse import Guess, normalise
 
 #: Leading articles stripped for `sort_title`.  Kept separate from
@@ -658,6 +658,13 @@ def fetch_titles(online_db: Path, tconsts: Iterable[str],
         conn.close()
 
 
+#: What ``versions.episode_versions`` weighs.  Match's placements carry most of
+#: it; ``worker`` adds the path, height and length before the write.
+VERSION_FIELDS = ("file_id", "rel_path", "season_number", "episode_number",
+                  "part_number", "resolution_class", "hdr_format", "width",
+                  "height", "duration_s")
+
+
 def write_titles(build: sqlite3.Connection, titles: dict[str, dict],
                  placements: dict[str, list[dict]],
                  previous_added: dict[str, str], now: str) -> int:
@@ -673,6 +680,11 @@ def write_titles(build: sqlite3.Connection, titles: dict[str, dict],
         best_width = max(widths) if widths else None
         seasons = {f["season_number"] for f in files if f.get("season_number")}
         episodes = [f for f in files if f.get("file_role") == "episode"]
+        # An episode held cropped and uncropped is one episode (9.7d).
+        spare_versions = sum(len(keyed) - 1 for keyed in
+                             versions.episode_versions([
+                                 {k: f.get(k) for k in VERSION_FIELDS}
+                                 for f in episodes]))
         main_files = [f for f in files if f.get("file_role") in ("main", "episode")]
 
         year = meta.get("year")
@@ -696,7 +708,8 @@ def write_titles(build: sqlite3.Connection, titles: dict[str, dict],
                 meta.get("imdb_rating"), meta.get("imdb_votes"),
                 meta.get("artwork_url"), meta.get("overview_text"),
                 meta.get("wikidata_qid"),
-                len(main_files) or len(files), len(episodes), len(seasons),
+                len(main_files) or len(files),
+                len(episodes) - spare_versions, len(seasons),
                 best_width,
                 max((f.get("resolution_class") or "" for f in files),
                     key=_resolution_rank, default=None) or None,

@@ -64,6 +64,12 @@ _RED_500 = "#EB5157"
 # per pair, never on a fill, a label or a whole row.
 _AMBER_500 = "#D4A72C"
 
+# **The fourth**, added 2026-12-26 for the other half of that mark (Ian: a
+# 720p spare must not wear the colour of an exact duplicate).  Orange, midway
+# between its two neighbours in hue, because that is what it means: less
+# certain than the red, and never the keeper.
+_ORANGE_500 = "#F0863A"
+
 # The one tint.  Every line, border and track in the design is this colour at
 # a different alpha — which is why the screen reads as one material rather
 # than a pile of greys.  Kept as channels because QPainter wants them and Qt
@@ -119,10 +125,11 @@ DESTRUCTIVE_BASE = _RED_500    # a control that removes something
 
 # **Caution is the destructive hue's neighbour, not a second accent.**  It
 # marks the copy worth KEEPING when the row directly below it is in
-# DESTRUCTIVE_BASE — the 1080p above a surplus 720p in Tidy Names (§23.4b).
+# SPARE_BASE — the 1080p above a surplus 720p in Tidy Names (§23.4b).
 # Like the red it never marks state, selection, focus or a scale, and it is
-# never used on its own: a caution mark with no red beneath it means nothing.
+# never used on its own: a caution mark with no orange beneath it means nothing.
 CAUTION_BASE = _AMBER_500      # the copy to keep, above the one that goes
+SPARE_BASE = _ORANGE_500       # the 720p below it; an exact duplicate is red
 
 LINE_CONTROL = _rgba(_TINT, _A_LINE)   # control borders
 LINE_SECTION = _rgba(_TINT, _A_LINE)   # the rule running off a rail head
@@ -1460,10 +1467,10 @@ assert MOD_DOTS_W < MOD_BOX          # it is a mark inside the box, not the box
 # The short menu: two rows today and room for four, which is the ceiling the
 # band's own height sets and the reason the claims list could not simply grow.
 MOD_MORE_W = MOD_MENU_W
-# Three since §24: Overwrite · Multi play · Use as tile picture.  ONE row is
-# left under MOD_MORE_MAX_ROWS, and `MoreMenu.ROWS` asserts it stays under —
-# so the band can hold exactly one more action, ever, and the one after that
-# needs a surface rather than a row.
+# Three since §24: Overwrite · Multi play · Use as tile picture.  The ONE row
+# left under MOD_MORE_MAX_ROWS is §9.7d's *Swap crop labels*, which is only
+# there on a title with cropped and uncropped episodes — so the menu is full,
+# and the next action needs a surface rather than a row.
 MOD_MORE_ROWS = 3
 MOD_MORE_MAX_ROWS = 4
 _MOD_MORE_H = 2 * MENU_PAD[1] + MOD_MORE_MAX_ROWS * MENU_ROW_H

@@ -192,6 +192,10 @@ class Preferences:
         self.startup_enabled: bool = STARTUP_ENABLED_DEFAULT
         #: §11.11.  Whether the boot keeps a shortcut on the desktop.
         self.desktop_shortcut_enabled: bool = DESKTOP_SHORTCUT_DEFAULT
+        #: §9.7d.  Titles whose cropped and uncropped labels the household says
+        #: are the wrong way round.  Here and not in the profile because it is
+        #: a fact about the files, not about who is watching.
+        self.crop_swapped: list[str] = []
         self._damaged = False
 
     # ------------------------------------------------------------- paths
@@ -267,6 +271,9 @@ class Preferences:
                                                     STARTUP_ENABLED_DEFAULT))
             self.desktop_shortcut_enabled = bool(
                 startup.get("desktop_shortcut", DESKTOP_SHORTCUT_DEFAULT))
+        swapped = raw.get("crop_swapped")
+        if isinstance(swapped, list):
+            self.crop_swapped = sorted({str(m) for m in swapped if m})
 
     def is_damaged(self) -> bool:
         return self._damaged
@@ -285,6 +292,7 @@ class Preferences:
                        "devices": [dict(d) for d in self.remote_devices]},
             "startup": {"enabled": bool(self.startup_enabled),
                         "desktop_shortcut": bool(self.desktop_shortcut_enabled)},
+            "crop_swapped": list(self.crop_swapped),
         }
 
     def _write(self) -> bool:
@@ -342,6 +350,21 @@ class Preferences:
                     if not a.startswith(SCREEN_SHARE_REPLACES)]
             args.extend(SCREEN_SHARE_ARGS)
         return args
+
+    # ---------------------------------------------------------- versions
+    def is_crop_swapped(self, media_id: str) -> bool:
+        return str(media_id) in self.crop_swapped
+
+    def toggle_crop_swapped(self, media_id: str) -> bool:
+        """The band's *Swap crop labels*.  Pressing it twice is undo."""
+        if not media_id:
+            return False
+        before = self.crop_swapped
+        self.crop_swapped = sorted(set(before) ^ {str(media_id)})
+        if not self._write():
+            self.crop_swapped = before
+            return False
+        return True
 
     # ------------------------------------------------------------ backup
     def set_backup_folder(self, folder: str) -> bool:
