@@ -60,8 +60,8 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QPainter,
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from . import theme
-from .widgets import (FacetButton, HexButton, diamond, draw_text, font_for,
-                      hexagon, panel, shape_region)
+from .widgets import (FacetButton, HexButton, TextAction, diamond, draw_text,
+                      font_for, hexagon, panel, shape_region)
 
 # **``STUB_HAS_ENTRY`` and ``STUB_LOG_INDEX`` were here and are deleted** —
 # 2026-08-24, §19.3.  The first was the god switch every ``Logged`` mark in the
@@ -152,6 +152,7 @@ class EntryRating(QWidget):
         super().__init__(parent)
         self._value = 0
         self._preview = 0                # what hover is offering, 0 for none
+        self._cleared_stop = 0           # the stop a press just cleared
         self._read_only = False
         self._mark = mark or theme.LOG_POPUP_RATING_MARK
         self._gap = theme.LOG_POPUP_RATING_GAP if gap is None else gap
@@ -173,9 +174,15 @@ class EntryRating(QWidget):
             self.star_halves_changed.emit(v)
         self.update()
 
+    def clear(self):
+        """Back to unrated — what the ``Clear rating`` action presses."""
+        self._preview = 0
+        self.set_star_halves(0)
+
     def set_read_only(self, on: bool):
         self._read_only = bool(on)
         self._preview = 0
+        self._cleared_stop = 0
         self.setCursor(Qt.ArrowCursor if on else Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus if on else Qt.StrongFocus)
         self.update()
@@ -209,11 +216,18 @@ class EntryRating(QWidget):
     def mouseMoveEvent(self, event):
         if self._read_only:
             return
-        self._preview = self.stop_at(event.position().x())
+        stop = self.stop_at(event.position().x())
+        # A stop that was just cleared offers nothing until the pointer has
+        # left it: the preview would fill the marks straight back in, and the
+        # clear would look as if it had not happened.
+        if stop != self._cleared_stop:
+            self._cleared_stop = 0
+            self._preview = stop
         self.update()
 
     def leaveEvent(self, event):
         self._preview = 0
+        self._cleared_stop = 0
         self.update()
         super().leaveEvent(event)
 
@@ -221,10 +235,14 @@ class EntryRating(QWidget):
         if self._read_only or event.button() != Qt.LeftButton:
             return
         stop = self.stop_at(event.position().x())
-        # Pressing the stop already held clears it.  There is no sixth mark and
-        # no ×: the row has to be able to go back to unrated, and a control
-        # that can only ever be set is a trap.
-        self.set_star_halves(0 if stop == self._value else stop)
+        # Pressing the stop already held clears it: the row has to be able to
+        # go back to unrated, and a control that can only ever be set is a
+        # trap.  The surfaces that own this row say the same thing in words,
+        # with a ``Clear rating`` action under it.
+        clearing = stop == self._value
+        self._cleared_stop = stop if clearing else 0
+        self._preview = 0
+        self.set_star_halves(0 if clearing else stop)
 
     def keyPressEvent(self, event):
         if self._read_only:
@@ -520,6 +538,9 @@ class LogEntryPopup(QWidget):
         self.field.textChanged.connect(self._on_typed)
 
         self.rating = EntryRating(self)
+        self.clear_rating = TextAction("Clear rating", self)
+        self.clear_rating.clicked.connect(self.rating.clear)
+        self.clear_rating.hide()
         self.enjoyment = EntryEnjoymentSegment(self)
         self.commit = HexButton("Log", None, theme.LOG_POPUP_BTN_W,
                                 theme.SHAPE_ACTION, self, accent=True)
@@ -630,6 +651,8 @@ class LogEntryPopup(QWidget):
                 and self._entry is not None and not self._filling)
 
     def _on_rating(self, halves: int):
+        self.clear_rating.setVisible(halves > 0)
+        self.update()
         if not self._writable():
             return
         self._after(self._log.set_star_halves(self._account,
@@ -744,6 +767,11 @@ class LogEntryPopup(QWidget):
                       r.top() + theme.LOG_POPUP_PAD + self.head_h() + theme.SP_L,
                       theme.LOG_POPUP_CONTENT_W, self.field_h())
 
+    def _rating_foot_y(self) -> int:
+        """The line under the marks: ``Clear rating``, or that there is none."""
+        return round(self.rating.y() + self.rating.mark_rect(0).bottom()
+                     + theme.SP_S)
+
     def _layout_panel(self):
         r = self.panel_rect()
         left = round(r.left() + theme.LOG_POPUP_PAD)
@@ -756,6 +784,7 @@ class LogEntryPopup(QWidget):
         row_y = round(r.bottom() - theme.LOG_POPUP_PAD - theme.SHAPE_ACTION)
         self.rating.move(left, row_y + (theme.SHAPE_ACTION
                                         - self.rating.height()) // 2)
+        self.clear_rating.move(left, self._rating_foot_y())
         right = round(r.right() - theme.LOG_POPUP_PAD)
         self.commit.move(right - theme.LOG_POPUP_BTN_W, row_y)
         self.dismiss.move(right - theme.LOG_POPUP_BTN_W, row_y)
@@ -814,6 +843,14 @@ class LogEntryPopup(QWidget):
                       theme.TEXT_PRIMARY if self._notice
                       else theme.TEXT_SECONDARY,
                       Qt.AlignRight | Qt.AlignVCenter)
+
+        # Said in words because five empty marks read as a question not yet
+        # answered, and an entry with no rating is a finished one.
+        if not self.rating.star_halves():
+            draw_text(p, QRectF(self.rating.x(), self._rating_foot_y(),
+                                self.rating.width(), theme.RAIL_HEAD_H),
+                      "No rating", theme.T_MICRO, theme.TEXT_SECONDARY,
+                      Qt.AlignLeft | Qt.AlignVCenter)
 
         # The field's rule, in **both** states — the field is live in both now,
         # and ``TextAction``'s mark for "this can be acted on" would be a lie
