@@ -1716,7 +1716,7 @@ class HomePage(QWidget):
                 row.refresh_tags()
 
     # --------------------------------------------------------------- the log
-    def set_user_log(self, log):
+    def set_logs(self, log):
         """The fourth thing both pages read — ``MainWindow``, once (§19.1a).
 
         This page held no reference to the log at all until 2026-08-24, which

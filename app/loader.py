@@ -81,10 +81,10 @@ class AppContext:
         #: reason: both pages read it and the main window has to be the one
         #: place that answers which one is running.
         self.tags = None
-        #: ``UserLog`` — §17.1.  The fourth field the UI reads, and it rides in
+        #: ``WatchLogs``, the film log and the TV log — §17.1.  The fourth field the UI reads, and it rides in
         #: exactly as the other three do.  Per-account, unlike ``tags``, so the
         #: page that reads it has to ask the profile which account first.
-        self.user_log = None
+        self.logs = None
         #: ``Preferences`` — §11.8/§11.9.  The fifth, read BEFORE libVLC is
         #: started because it decides what libVLC is started with.
         self.preferences = None
@@ -100,7 +100,7 @@ class BootWorker(QObject):
     progress = Signal(str)          # status text for the splash
     finished = Signal(object)       # emits the populated AppContext
 
-    def __init__(self, profile=None, library=None, tags=None, user_log=None,
+    def __init__(self, profile=None, library=None, tags=None, logs=None,
                  parent=None, preferences=None):
         super().__init__(parent)
         # Fifth.  Not a QObject — it has no signal, the window applies its
@@ -123,10 +123,10 @@ class BootWorker(QObject):
         # QObject built on this thread would emit it into a thread that no
         # longer exists by the time anybody ticks anything.
         self._tags = tags
-        # Fourth, and the rule has not moved: ``UserLog`` carries
+        # Fourth, and the rule has not moved: ``WatchLogs`` carries
         # ``log_changed``, and the Log page is built entirely out of listeners
         # to it.
-        self._user_log = user_log
+        self._logs = logs
 
     def run(self):
         ctx = AppContext()
@@ -253,7 +253,7 @@ class BootWorker(QObject):
 
     # ----------------------------------------------------------------- log
     def _load_log(self, ctx: AppContext):
-        """Open ``user_log.db``, creating it if this is a first run — §17.3.
+        """Open both logs, creating either on its first run — §17.3.
 
         **After the profile, and that ordering is load-bearing.**  The log is
         per-account and the file has to hold a counter row for every account
@@ -267,14 +267,14 @@ class BootWorker(QObject):
         of doing it here: coupling them would make the profile import a module
         that imports SQLite for the sake of one call.
         """
-        ctx.user_log = self._user_log
-        if ctx.user_log is None:
+        ctx.logs = self._logs
+        if ctx.logs is None:
             return
         try:
-            ctx.user_log.open()
+            ctx.logs.open()
             if ctx.profile is not None:
                 for account_id in ctx.profile.account_ids():
-                    ctx.user_log.ensure_account(account_id)
+                    ctx.logs.ensure_account(account_id)
         except Exception as exc:                       # pragma: no cover
             ctx.errors.append(f"log unavailable: {exc}")
 
@@ -366,7 +366,7 @@ class BootController(QObject):
         from .library import Library
         from .preferences import Preferences
         from .profile import UserProfile
-        from .user_log import UserLog
+        from .user_log import WatchLogs
         from .user_tags import UserTags
 
         # Deliberately unparented: parented to this controller it would be
@@ -382,9 +382,10 @@ class BootController(QObject):
         # for the reason the other two exist: without it a test run would write
         # claims into whatever library the person running it happens to own.
         self.tags = UserTags(tags_path)
-        # The fourth, and the one with the most to lose: ``user_log.db`` holds
-        # every review the user has written.
-        self.user_log = UserLog(log_path)
+        # The fourth, and the one with the most to lose: the two logs hold
+        # every review the user has written.  ``log_path`` is the film log's;
+        # the TV log sits beside it.
+        self.logs = WatchLogs(log_path)
         # The fifth seam (§11.8, §11.9).  ``None`` is the real file; the smoke
         # test passes a sandbox so a run cannot rewrite the tester's playback
         # choices or back their data up somewhere they did not ask for.
@@ -396,7 +397,7 @@ class BootController(QObject):
         self.preferences = Preferences(preferences_path)
         self._thread = QThread(self)
         self._worker = BootWorker(self.profile, self.library, self.tags,
-                                  self.user_log,
+                                  self.logs,
                                   preferences=self.preferences)
         self._worker.moveToThread(self._thread)
 

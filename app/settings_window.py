@@ -648,6 +648,7 @@ class AccountScreen(Screen):
 
     top4_requested = Signal()
     totals_requested = Signal()
+    tv_totals_requested = Signal()
     name_committed = Signal(str)
 
     def __init__(self, parent=None):
@@ -656,8 +657,10 @@ class AccountScreen(Screen):
         self.name_field.name_committed.connect(self.name_committed)
         self.top4_row = SettingsRow("Top 4", SettingsRow.SCREEN, self)
         self.top4_row.clicked.connect(self.top4_requested)
-        self.totals_row = SettingsRow("Watch Totals", SettingsRow.SCREEN, self)
+        self.totals_row = SettingsRow("Film Totals", SettingsRow.SCREEN, self)
         self.totals_row.clicked.connect(self.totals_requested)
+        self.tv_totals_row = SettingsRow("TV Totals", SettingsRow.SCREEN, self)
+        self.tv_totals_row.clicked.connect(self.tv_totals_requested)
         self._account_id = ""
 
     def account_id(self) -> str:
@@ -670,7 +673,7 @@ class AccountScreen(Screen):
         self.update()
 
     def nav_rows(self):
-        return (self.top4_row, self.totals_row)
+        return (self.top4_row, self.totals_row, self.tv_totals_row)
 
     def name_top(self) -> float:
         return self.body_top() + theme.T_MICRO.px + theme.SP_S
@@ -699,7 +702,8 @@ class AccountScreen(Screen):
 
 
 class WatchTotalsScreen(Screen):
-    """Watches per year, §17.13 — text on the page, newest year first.
+    """Watches per year in one log, §17.13 — text on the page, newest year
+    first.  Built twice, for films and for TV shows; the two are never added up.
 
     Two screens down on purpose: asked for as something kept "in the back",
     and taken off the Log page when it was tried there.  Nothing on it can be
@@ -708,8 +712,8 @@ class WatchTotalsScreen(Screen):
     A dash is a figure nobody recorded, which is not the same as nought.
     """
 
-    def __init__(self, parent=None):
-        super().__init__("Watch Totals", parent)
+    def __init__(self, title: str, parent=None):
+        super().__init__(title, parent)
         self._log = None
         self._account_id = ""
 
@@ -926,8 +930,8 @@ class Top4Screen(Screen):
             library.library_changed.connect(self._describe_slots)
         self._describe_slots()
 
-    def set_user_log(self, log, account_id: str = ""):
-        """§17's log, and whose it is — for the mark on the suggestion rows.
+    def set_logs(self, log, account_id: str = ""):
+        """§17's two logs, and whose they are — for the mark on the suggestion rows.
 
         **This screen wanted it most** (§19.6).  A Top 4 slot is a *ranking*,
         and whether you have already written about a title is the most relevant
@@ -1990,7 +1994,7 @@ class SettingsWindow(QWidget):
     """
 
     (ROOT, ACCOUNT, SWAP, TOP4, PLAYBACK, REMOTE, STARTUP,
-     TOTALS) = range(8)
+     TOTALS, TV_TOTALS) = range(9)
 
     manage_data_requested = Signal()
     close_app_requested = Signal()
@@ -2010,7 +2014,7 @@ class SettingsWindow(QWidget):
     desktop_shortcut_switched = Signal(bool)
 
     def __init__(self, parent=None, profile=None, library=None,
-                 user_log=None, preferences=None):
+                 logs=None, preferences=None):
         # Qt.Window makes this a separate OS window with its own title bar and
         # taskbar entry, even though ``parent`` keeps it owned by the main
         # window (so it closes with the app and stays above it).
@@ -2035,10 +2039,10 @@ class SettingsWindow(QWidget):
         #: things that emit ``profile_changed``.  ``None`` until the first
         #: repaint, which is why that one never counts as a swap.
         self._account_id = None
-        #: §17's log — assigned before anything can repaint, because
+        #: §17's two logs — assigned before anything can repaint, because
         #: ``refresh_from_profile`` runs during this constructor and pushes it
         #: to the picker.  The real value is set with the library below.
-        self.user_log = user_log
+        self.logs = logs
 
         self.pages = QStackedWidget(self)
         self.root_screen = RootScreen(self)
@@ -2048,11 +2052,13 @@ class SettingsWindow(QWidget):
         self.playback_screen = PlaybackScreen(self)
         self.remote_screen = RemoteScreen(self)
         self.startup_screen = StartupScreen(self)
-        self.totals_screen = WatchTotalsScreen(self)
+        self.totals_screen = WatchTotalsScreen("Film Totals", self)
+        self.tv_totals_screen = WatchTotalsScreen("TV Totals", self)
         for screen in (self.root_screen, self.account_screen,
                        self.swap_screen, self.top4_screen,
                        self.playback_screen, self.remote_screen,
-                       self.startup_screen, self.totals_screen):
+                       self.startup_screen, self.totals_screen,
+                       self.tv_totals_screen):
             self.pages.addWidget(screen)
         # §11.9.  A window built by hand gets an unloaded store, for the
         # profile's reason above: the screen behaves, and writes go nowhere
@@ -2093,6 +2099,8 @@ class SettingsWindow(QWidget):
         self.top4_screen.back_requested.connect(self.show_account)
         self.account_screen.totals_requested.connect(self.show_totals)
         self.totals_screen.back_requested.connect(self.show_account)
+        self.account_screen.tv_totals_requested.connect(self.show_tv_totals)
+        self.tv_totals_screen.back_requested.connect(self.show_account)
 
         # Built once and hidden rather than created per press: it is a reusable
         # control because account deletion (§11.3) will want it too.
@@ -2142,12 +2150,12 @@ class SettingsWindow(QWidget):
         # suggestion rows (§19.6) — this window writes nothing to the log.
         # (Assigned at the top of this constructor as well, because
         # ``refresh_from_profile`` can run before this line.)
-        self.user_log = user_log
+        self.logs = logs
         self._push_log_to_picker()
 
     def _push_log_to_picker(self):
-        """Hand the picker, and the yearly totals, the log and the id of the
-        account it belongs to.
+        """Hand the picker both logs, each yearly total its own, and all of
+        them the id of the account they belong to.
 
         Re-pushed on every ``profile_changed`` rather than passed once, because
         a swap changes whose log it is without the log itself changing — the
@@ -2155,8 +2163,10 @@ class SettingsWindow(QWidget):
         """
         account = (self.profile.live_account_id()
                    if self.profile is not None else "")
-        self.top4_screen.set_user_log(self.user_log, account)
-        self.totals_screen.set_user_log(self.user_log, account)
+        logs = self.logs
+        self.top4_screen.set_logs(logs, account)
+        self.totals_screen.set_user_log(logs.films if logs else None, account)
+        self.tv_totals_screen.set_user_log(logs.tv if logs else None, account)
 
     # ----------------------------------------------------------------- profile
     def refresh_from_profile(self):
@@ -2365,6 +2375,10 @@ class SettingsWindow(QWidget):
 
     def show_totals(self):
         self.pages.setCurrentIndex(self.TOTALS)
+        self.pages.currentWidget().setFocus()
+
+    def show_tv_totals(self):
+        self.pages.setCurrentIndex(self.TV_TOTALS)
         self.pages.currentWidget().setFocus()
 
     def show_playback(self):

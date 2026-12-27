@@ -783,7 +783,9 @@ class LogEntryPopup(QWidget):
         p.setPen(QPen(QColor(*theme.LINE_CONTROL_RGBA), theme.BORDER_W))
         p.drawPolygon(panel(r))
 
-        label = "Entry #%d" % self._index
+        # Films and shows are numbered separately, so a show's number says so.
+        label = "%s #%d" % ("TV entry" if getattr(self._log, "kind", "") == "tv"
+                            else "Entry", self._index)
         head = QRectF(r.left() + theme.LOG_POPUP_PAD,
                       r.top() + theme.LOG_POPUP_PAD,
                       theme.LOG_POPUP_CONTENT_W, self.head_h())

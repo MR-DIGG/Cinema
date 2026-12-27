@@ -59,6 +59,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPen,
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from . import theme, wash
+from .explore_page import SourceToggle
 from .library import decade_label, wash_index_for
 from .log_entry_popup import EditDiamondButton, EntryRating, _nod
 from .profile import MediaRef
@@ -85,9 +86,8 @@ from .widgets import (FacetButton, FlyoutMenu, HexButton, HomeButton,
 #: first three of the four generically, so the next one cannot arrive half
 #: wired the way ``enjoyment`` did.
 #:
-#: ``kind_manual_first`` is **not** named ``kind``: ``kind`` is already a
-#: *filter* dimension holding ``FILM`` or ``TV``, and the two would read as one
-#: thing in §16's register while meaning different things in the code.
+#: ``kind_manual_first`` is **not** named ``kind``: that word is the page's
+#: choice of log, ``movie`` or ``tv``, and the two would read as one thing.
 LOG_SORTS = (("recent", "Newest logged"), ("oldest", "Oldest logged"),
              ("rating", "Highest rated"), ("enjoyment", "Most enjoyed"),
              ("watched", "Most watched"),
@@ -110,10 +110,10 @@ LOG_ORDINAL_SORT_KEYS = ("recent", "oldest")
 #: reason is the column it filtered: a ledger cell has room for one genre and a
 #: title has three, so the value it matched against was whichever sorted first
 #: alphabetically.  A filter over an arbitrary field is a filter that is wrong
-#: in a way nobody can see.
+#: in a way nobody can see.  **Films / Series left on 2026-12-27**: films and
+#: shows are separate logs, and the header's toggle chooses which one is open.
 LOG_FILTERS = (("rewatched", "Rewatched"), ("rating", "Rating"),
-               ("enjoyment", "Enjoyment"), ("year", "Year"),
-               ("kind", "Films / Series"))
+               ("enjoyment", "Enjoyment"), ("year", "Year"))
 
 _RATING_BANDS = (("any", "Any", None), ("5", "5.0", (10, 10)),
                  ("4", "4.0 – 4.5", (8, 9)), ("3", "3.0 – 3.5", (6, 7)),
@@ -121,14 +121,11 @@ _RATING_BANDS = (("any", "Any", None), ("5", "5.0", (10, 10)),
                  ("none", "Unrated", (0, 0)))
 _ENJOY_ROWS = (("any", "Any"), ("3", "Loved"), ("2", "Enjoyed"),
                ("1", "Endured"), ("none", "Not said"))
-_KIND_ROWS = (("any", "Any"), ("movie", "Films"), ("tv", "Series"))
 
-#: The KIND column's own order, manual at the head — **the sort's ladder, and
-#: not the filter's option list beside it**.  A manual entry is the only row on
-#: the page that names no file, which is what earns it the top: the question it
-#: answers is *what have I logged that I do not own a copy of*, and neither
-#: filter reaches it (``kind`` holds ``FILM`` or ``TV``, and a manual row is
-#: neither).  ``.get`` with a rank past the end, so a kind this dict has never
+#: The KIND column's own order, manual at the head.  A manual entry is the only
+#: row on the page that names no file, which is what earns it the top: the
+#: question it answers is *what have I logged that I do not own a copy of*, and
+#: no filter reaches it.  ``.get`` with a rank past the end, so a kind this dict has never
 #: heard of sorts last instead of raising inside a sort key.
 _KIND_SORT_RANK = {"MANUAL": 0, "TV": 1, "FILM": 2}
 
@@ -1495,6 +1492,10 @@ class LogPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
+        #: Both logs, and which of them is open.  ``_log`` is always the open
+        #: one, so nothing below can count or write across the two.
+        self._logs = None
+        self._kind = "movie"
         self._log = None
         self._profile = None
         #: The live account this page last drew, so ``_on_profile`` can tell a
@@ -1510,6 +1511,8 @@ class LogPage(QWidget):
         self._writing = False
         self._pending_attach = ""
 
+        self.source_toggle = SourceToggle(self)
+        self.source_toggle.source_changed.connect(self._on_source)
         self.new_button = HexButton("New entry", "plus", theme.LOG_NEW_W,
                                     theme.SHAPE_NAV, self, accent=True)
         self.new_button.clicked.connect(self.start_new_entry)
@@ -1565,19 +1568,39 @@ class LogPage(QWidget):
         self.setMinimumSize(theme.REF_W, theme.REF_H)
 
     # ------------------------------------------------------------- the wiring
-    def set_user_log(self, log):
+    def set_logs(self, logs):
         """The window says who reads what; the page says what it does about a
         change — the same contract ``set_library`` has."""
-        if self._log is not None:
+        if self._logs is not None:
             try:
-                self._log.log_changed.disconnect(self.rebuild)
+                self._logs.log_changed.disconnect(self.rebuild)
             except (TypeError, RuntimeError):
                 pass
-        self._log = log
-        if log is not None:
-            log.log_changed.connect(self.rebuild)
+        self._logs = logs
+        self._log = logs.for_kind(self._kind) if logs is not None else None
+        if logs is not None:
+            logs.log_changed.connect(self.rebuild)
         self._arm_band()
         self.rebuild()
+
+    def kind(self) -> str:
+        """``movie`` or ``tv`` — which log is open."""
+        return self._kind
+
+    def show_kind(self, kind: str):
+        self.source_toggle.set_source("tv" if kind == "tv" else "movies")
+
+    def _on_source(self, source: str):
+        """The other log.  A swap in every sense but the account, so it resets
+        what an account swap resets: a filter chosen for the films says nothing
+        about the shows."""
+        # Closed first: it saves the open entry's words, into the log they
+        # belong to.
+        self.close_band()
+        self._kind = "tv" if source == "tv" else "movie"
+        if self._logs is not None:
+            self._log = self._logs.for_kind(self._kind)
+        self._reset_view()
 
     def set_profile(self, profile):
         if self._profile is not None:
@@ -1644,6 +1667,14 @@ class LogPage(QWidget):
 
         self._account_id = account
         self.close_band()
+        self._reset_view()
+
+    def _reset_view(self):
+        """Every facet off, the search empty, the top of the open log."""
+        for menu in (self.sort_menu, self.filter_menu):
+            menu.hide()
+        self.sort_button.set_active(False)
+        self.filter_button.set_active(False)
         self._filters = {}
         self._query = ""
         self.search.edit.blockSignals(True)
@@ -1675,8 +1706,7 @@ class LogPage(QWidget):
                     year=(e.manual_year if e.is_manual
                           else (item.year if item else None)),
                     kind_text=("MANUAL" if e.is_manual else
-                               ("TV" if item is not None
-                                and item.media_kind == "tv" else "FILM")),
+                               ("TV" if self._kind == "tv" else "FILM")),
                     star_halves=e.star_halves, enjoyment=e.enjoyment_score,
                     watch_count=e.watch_count, note=e.log_text,
                     is_manual=e.is_manual,
@@ -1750,9 +1780,6 @@ class LogPage(QWidget):
         decade = f.get("year")
         if decade is not None and (row.year is None
                                    or row.year // 10 * 10 != decade):
-            return False
-        kind = f.get("kind")
-        if kind and row.kind_text != kind:
             return False
         return True
 
@@ -1842,8 +1869,6 @@ class LogPage(QWidget):
                         _ENJOY_LABEL[f["enjoyment"] or None].upper()))
         if f.get("year") is not None:
             out.append(("year", decade_label(f["year"]).upper()))
-        if f.get("kind"):
-            out.append(("kind", "FILMS" if f["kind"] == "FILM" else "SERIES"))
         return out
 
     def _drop_term(self, key: str):
@@ -1921,8 +1946,6 @@ class LogPage(QWidget):
             return [(k, label) for k, label, _ in _RATING_BANDS]
         if dimension == "enjoyment":
             return list(_ENJOY_ROWS)
-        if dimension == "kind":
-            return list(_KIND_ROWS)
         if dimension == "year":
             years = sorted({r.year // 10 * 10 for r in self._rows if r.year},
                            reverse=True)
@@ -1946,8 +1969,6 @@ class LogPage(QWidget):
             return {str(value)}
         if dimension == "enjoyment":
             return {"none" if value == 0 else str(value)}
-        if dimension == "kind":
-            return {"movie" if value == "FILM" else "tv"}
         return set()
 
     def _choose_option(self, dimension: str, key: str):
@@ -1968,9 +1989,6 @@ class LogPage(QWidget):
             return
         if dimension == "year":
             self._filters["year"] = int(key)
-            return
-        if dimension == "kind":
-            self._filters["kind"] = "FILM" if key == "movie" else "TV"
             return
 
     def _place_menu(self, menu, button):
@@ -2061,12 +2079,16 @@ class LogPage(QWidget):
             self.suggestions.hide()
             return
         items = self._library.suggest_titles(text)
+        if not self._pending_attach:
+            # Only this log's own kind.  An attach offers both: the entry is
+            # already in this log, and IMDb files some films as television.
+            items = tuple(i for i in items if i.media_kind == self._kind)
         if not items:
             self.suggestions.hide()
             return
         self.suggestions.set_items(items)
-        logged = (self._log.logged_library_ids(self._account())
-                  if self._log else frozenset())
+        logged = (self._logs.logged_library_ids(self._account())
+                  if self._logs else frozenset())
         self.suggestions.set_markable(True)
         # A title you have already logged carries the mark, so you learn it
         # before you pick rather than after.
@@ -2087,6 +2109,14 @@ class LogPage(QWidget):
             return
         item = self.suggestions.item_for(media_id)
         title = getattr(item, "title_text", "") or media_id
+        other = self._logs.for_title(account, media_id, self._kind)
+        if other is not self._log:
+            # Logged already, on the other side: a second entry here would put
+            # one title in both logs.  Shown instead, attach or not.
+            self.close_band()
+            self.show_kind(other.kind)
+            self._reveal_entry(media_id)
+            return
         if self._pending_attach:
             self._log.attach(account, self._pending_attach, media_id, title)
             self._pending_attach = ""
@@ -2274,9 +2304,12 @@ class LogPage(QWidget):
 
     # ------------------------------------------------------------- painting
     def resizeEvent(self, event):
-        self.new_button.move(theme.LOG_TABLE_X, theme.EXPLORE_AXIS_Y
-                             - theme.SHAPE_NAV // 2)
-        self.filter_button.move(theme.LOG_TABLE_X + theme.LOG_NEW_W
+        # The toggle stands where Explore's does, and the hexagons follow it.
+        self.source_toggle.move(theme.SP_PAGE - theme.SRC_OVERHANG,
+                                theme.EXPLORE_AXIS_Y - theme.SHAPE_ENTRY // 2)
+        self.new_button.move(theme.SP_PAGE + theme.SRC_W + theme.SP_2XL,
+                             theme.EXPLORE_AXIS_Y - theme.SHAPE_NAV // 2)
+        self.filter_button.move(self.new_button.x() + theme.LOG_NEW_W
                                 + theme.SP_2XL,
                                 theme.EXPLORE_AXIS_Y - theme.SHAPE_NAV // 2)
         self.sort_button.move(self.filter_button.x() + theme.FILTER_W
@@ -2350,12 +2383,15 @@ class LogPage(QWidget):
 
         total = len(self._rows)
         shown = len(self.ledger.rows())
-        tail = ("NO ENTRIES YET" if not total else
-                ("%s%d OF %s ENTRIES" % ("— " if self._terms else "",
-                                         shown, "{:,}".format(total)))
+        noun = "TV SHOW" if self._kind == "tv" else "FILM"
+        nouns = noun if total == 1 else noun + "S"
+        tail = ("NO %sS YET" % noun if not total else
+                ("%s%d OF %s %s" % ("— " if self._terms else "",
+                                    shown, "{:,}".format(total), nouns))
                 if shown != total else
-                "%s%s ENTRIES · %d REWATCHED"
+                "%s%s %s · %d REWATCHED"
                 % ("— " if self._terms else "ALL — ", "{:,}".format(total),
+                   nouns,
                    sum(1 for r in self._rows if r.watch_count >= 2)))
         draw_text(p, QRectF(x0, theme.EXPLORE_COUNT_Y - 4, w,
                             theme.RAIL_HEAD_H),
@@ -2372,7 +2408,9 @@ class LogPage(QWidget):
             draw_text(p, QRectF(theme.LOG_COLS[2][0], theme.LOG_BODY_Y
                                 + theme.LOG_ROW_H + theme.SP_L, 600,
                                 theme.LOG_ROW_H),
-                      "Nothing logged yet — press New entry", theme.T_MICRO,
+                      "No %s logged yet — press New entry"
+                      % ("TV shows" if self._kind == "tv" else "films"),
+                      theme.T_MICRO,
                       theme.TEXT_SECONDARY)
         p.end()
 

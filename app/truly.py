@@ -383,15 +383,28 @@ class TrulyServer(QObject):
 
     # look ----------------------------------------------------------------
     def _act_read_watch_log(self, args):
-        log = getattr(self.w, "user_log", None)
+        """Films and TV shows are two diaries, so they are read as two lists
+        under two headings and never counted together."""
+        logs = getattr(self.w, "logs", None)
         account = self._account()
-        if log is None or not account:
+        if logs is None or not account:
             raise TrulyError("the watch diary isn't available right now")
         try:
             limit = int(float(args.get("limit") or 30))
         except (TypeError, ValueError):
             raise TrulyError("limit should be a number")
         limit = max(1, min(limit, 300))
+        shown, parts = 0, []
+        for log, name in ((logs.films, "film"), (logs.tv, "TV")):
+            n, text = self._read_diary(log, name, account, args, limit)
+            shown += n
+            parts.append(text)
+        return ("Read %d diary entr%s" % (shown, "y" if shown == 1 else "ies")
+                if shown else "Nothing found in the watch diary",
+                "\n\n".join(parts))
+
+    def _read_diary(self, log, name, account, args, limit):
+        """``(entries listed, text)`` for one of the two."""
         entries = sorted(log.entries(account), key=lambda e: e.log_index,
                          reverse=True)
         search = _norm(str(args.get("search") or ""))
@@ -399,10 +412,9 @@ class TrulyServer(QObject):
             entries = [e for e in entries if search in _norm(e.media_title)]
         total = log.entry_count(account)
         if not entries:
-            return ("Nothing found in the watch diary",
-                    "No diary entries match %r. The diary has %d entries."
-                    % (args.get("search"), total) if search
-                    else "The watch diary is empty.")
+            return 0, ("No %s diary entries match %r. That diary has %d "
+                       "entries." % (name, args.get("search"), total)
+                       if search else "The %s diary is empty." % name)
         library = getattr(self.w, "library", None)
         items = {}
         if library is not None:
@@ -427,14 +439,13 @@ class TrulyServer(QObject):
             if (e.log_text or "").strip():
                 parts.append("note: %s" % " ".join(e.log_text.split()))
             lines.append(" · ".join(parts))
-        head = ("%d diary entr%s match %r (showing %d, newest first):"
-                % (len(entries), "y" if len(entries) == 1 else "ies",
+        head = ("%d %s diary entr%s match %r (showing %d, newest first):"
+                % (len(entries), name, "y" if len(entries) == 1 else "ies",
                    args.get("search"), len(lines)) if search else
-                "Watch diary: %d entries in all, %d rewatched. The %d most "
-                "recent:" % (total, log.rewatch_count(account), len(lines)))
-        return ("Read %d diary entr%s" % (len(lines),
-                                          "y" if len(lines) == 1 else "ies"),
-                head + "\n" + "\n".join(lines))
+                "%s diary: %d entries in all, %d rewatched. The %d most "
+                "recent:" % (name[0].upper() + name[1:], total,
+                             log.rewatch_count(account), len(lines)))
+        return len(lines), head + "\n" + "\n".join(lines)
 
     def _watchlist_items(self):
         profile = getattr(self.w, "profile", None)
