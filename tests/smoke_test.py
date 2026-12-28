@@ -2395,6 +2395,53 @@ def log_checks(mw, state):
     check("with the typed year", made and made[0].manual_year == 1955)
     check("and it is manual", made and made[0].is_manual)
     page.close_band()
+    page.start_new_entry()
+    page.band.set_mode(page.band.MANUAL)
+    check("no title, nothing to log", page.band.log_action.isHidden())
+    page.band.rating.set_star_halves(6)
+    page.band.title_field.setText("Seen, and that is all")
+    check("a title brings Log it up", not page.band.log_action.isHidden())
+    spent = log.next_log_index(acct)
+    press(page.band.clear_rating, page.band.clear_rating.rect().center())
+    check("clearing a create's rating makes no row",
+          page.band.rating.star_halves() == 0
+          and log.next_log_index(acct) == spent)
+    shot(mw, "log_create_no_rating")
+    press(page.band.log_action, page.band.log_action.rect().center())
+    made = [e for e in log.entries(acct)
+            if e.media_title == "Seen, and that is all"]
+    check("Log it logs a title with no rating and no writing",
+          len(made) == 1 and made[0].star_halves is None
+          and made[0].log_text == "" and made[0].watch_count == 1)
+    check("and hands over to the editor",
+          page.band.mode() == page.band.EDITING
+          and page.band.log_action.isHidden())
+    check("Delete entry does not appear under a second press of Log it",
+          not page.band.log_action.geometry().intersects(
+              page.band.delete_action.geometry()))
+    page.band.field.setPlainText("Words, and still no rating.")
+    page.band.commit_prose()
+    check("a review needs no rating",
+          log.entry(acct, made[0].media_id).star_halves is None
+          and log.entry(acct, made[0].media_id).log_text.startswith("Words"))
+    page.band.rating.set_star_halves(8)
+    shot(mw, "log_band_rated")
+    press(page.band.clear_rating, page.band.clear_rating.rect().center())
+    check("Clear rating takes it off the file and leaves the writing",
+          log.entry(acct, made[0].media_id).star_halves is None
+          and log.entry(acct, made[0].media_id).log_text.startswith("Words"))
+    page.close_band()
+
+    page.start_new_entry()
+    page.band.set_mode(page.band.MANUAL)
+    page.band.rating.set_star_halves(5)
+    page.band.title_field.setText("Rated before it was named")
+    press(page.band.log_action, page.band.log_action.rect().center())
+    made = [e for e in log.entries(acct)
+            if e.media_title == "Rated before it was named"]
+    check("a rating picked before the title is kept",
+          len(made) == 1 and made[0].star_halves == 5)
+    page.close_band()
     check("the ledger picked all of it up without being told",
           any(r.media_id == fresh_id for r in page.ledger.rows()))
     mw.show_home()
@@ -3756,6 +3803,27 @@ def home_checks(mw, state):
     lep.rating.set_star_halves(9)
     check("a mark changed in VIEW reaches the file with no button pressed",
           _lep_log.entry(_lep_acct, _subject).star_halves == 9)
+    _spot = QPoint(round(lep.rating.mark_rect(3).right() - 4),
+                   lep.rating.height() // 2)
+    press(lep.rating, _spot)
+    check("pressing a mark sets it", lep.rating.star_halves() == 8)
+    press(lep.rating, _spot)
+    check("pressing it again unrates the entry, on the file",
+          _lep_log.entry(_lep_acct, _subject).star_halves is None)
+    lep.rating.mouseMoveEvent(QMouseEvent(
+        QEvent.MouseMove, QPointF(_spot), QPointF(_spot), Qt.NoButton,
+        Qt.NoButton, Qt.NoModifier))
+    check("and the pointer still resting there does not fill it back in",
+          lep.rating._preview == 0)
+    check("with no rating there is nothing to clear",
+          lep.clear_rating.isHidden())
+    lep.rating.set_star_halves(9)
+    shot(win, "log_entry_rated")
+    press(lep.clear_rating, lep.clear_rating.rect().center())
+    check("Clear rating unrates it, and the review stays",
+          _lep_log.entry(_lep_acct, _subject).star_halves is None
+          and _lep_log.entry(_lep_acct, _subject).log_text.startswith("Third"))
+    shot(win, "log_entry_unrated")
     lep.enjoyment.set_enjoyment_score(1)
     check("and so does the nod — the signal nothing had ever connected",
           _lep_log.entry(_lep_acct, _subject).enjoyment_score == 1)
