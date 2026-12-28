@@ -2771,7 +2771,7 @@ guaranteed to return nothing.
 **`Logged` is the odd one out: it reads user data, not the library.** Every other flag
 answers a question the library can answer by itself. This one makes Explore a consumer of
 user data as well as media data (§10.4) — and it is the reason a change signal has to reach
-this page, not just Home. ✅ Both signals do now: `ExplorePage.set_user_log` connects
+this page, not just Home. ✅ Both signals do now: `ExplorePage.set_logs` connects
 `log_changed`, and `set_profile` compares `live_account_id()` so a **swap** rebuilds while a
 pause repaints (§19.1, Decision 2).
 
@@ -5971,9 +5971,9 @@ the user edits their Top 4. The fix is a change signal:
 | P35 ✅ | `HighlightPanel` | `tags_requested(str)` | Same path → `MainWindow.open_modify()` raises `ModifyPopup` over the page. The seventh |
 | P36 ✅ | `UserTags` | **`tags_changed(str)`** | `ExplorePage._on_tags_changed` · `HomePage._on_tags_changed`. Carries the tag that moved: a **shadow** tag changes what every query returns and the page rebuilds; a plain one changes nothing but the mark, and the band refreshes in place with its menu still up |
 | P33 ✅ | `HighlightPanel` | `log_entry_requested(str)` | Same path → `MainWindow.open_log_entry()` raises `LogEntryPopup` over the page. **The fifth intent, and it records now** — the window reads the title's own entry and its next ordinal and hands both to `open_on`; the popup writes through `UserLog` (§9.7, §19.3, §19.4) |
-| P37 ✅ | `UserLog` | `log_changed` | **`HomePage.refresh_logged()` · `ExplorePage._on_log_changed()`** — connected by each page's own `set_user_log`, the `set_*` contract every other data object already uses. Neither page held a reference to the log at all before 2026-08-24, which is why the band's `Logged` mark had nothing to ask (§19.1a). Home always repaints; Explore repaints **unless `Hide → Logged` is marked**, in which case a written entry is what makes a title leave the page — the same receipt the Modify mark gives |
+| P37 ✅ | `UserLog` | `log_changed` | **`HomePage.refresh_logged()` · `ExplorePage._on_log_changed()`** — connected by each page's own `set_logs`, the `set_*` contract every other data object already uses. Neither page held a reference to the log at all before 2026-08-24, which is why the band's `Logged` mark had nothing to ask (§19.1a). Home always repaints; Explore repaints **unless `Hide → Logged` is marked**, in which case a written entry is what makes a title leave the page — the same receipt the Modify mark gives |
 | P38 ✅ | `UserProfile` | `profile_changed` | **`ExplorePage._on_profile_changed()`**, which compares `live_account_id()` and rebuilds only when it moved (§19.1, Decision 2). The page has repainted-not-rebuilt on this signal since §9.12 and still does; what a **swap** changes is the whole id set `Hide → Logged` subtracts, and this is the page's only way to tell a swap from a pause |
-| P35 ✅ | `UserLog` | **`log_changed`** | `LogPage.rebuild()` — connected by `LogPage.set_user_log`, the page's own `set_*` contract. ✅ **`ExplorePage` is a listener since 2026-08-24** — the 🔲 half of this row is P37 above, and Decision 2's `profile_changed` half is P38. One signal, not one per field, for P1's reason. **`LogPage` listens to `profile_changed` as well**: a swap changes which log it should be showing without the log changing at all |
+| P35 ✅ | `UserLog` | **`log_changed`** | `LogPage.rebuild()` — connected by `LogPage.set_logs`, the page's own `set_*` contract. ✅ **`ExplorePage` is a listener since 2026-08-24** — the 🔲 half of this row is P37 above, and Decision 2's `profile_changed` half is P38. One signal, not one per field, for P1's reason. **`LogPage` listens to `profile_changed` as well**: a swap changes which log it should be showing without the log changing at all |
 | P36 ✅ | `LogPage` — every control on the entry panel | *(no signal — the page calls `UserLog` directly and repaints from P33 coming back)* | The same shape as P30: a control never repaints from its own click, so a refused write cannot leave the screen ahead of the file (§17.2) |
 
 **P28–P31 and P33 are the five that cost §9.7 its best property**, and they are grouped here rather
@@ -6200,7 +6200,7 @@ something the title already tells them.
 
 The screen has one piece of content and it is set as one: a `T_MICRO` label reading
 **`ACCOUNT 001`**, the account's **name** under it at `T_DISPLAY`, and the `Top 4` and
-`Watch Totals` (§17.13) rows beneath.
+`Film Totals` and `TV Totals` (§17.13) rows beneath.
 
 **The name took `T_DISPLAY`; the number moved into the micro label.** `T_DISPLAY` still has
 exactly two callers — the resume title and this — because the name *replaced* the number at
@@ -10435,7 +10435,7 @@ back. A trackpad and a keyboard both reach it, which is what the cascade was for
 Otherwise it is Explore's control: `MENU_W_FILTER` 210, `MARK_SIZE` 14 on the chosen option,
 single-select per dimension:
 **Rewatched** · **Rating** (ANY · 5.0 · 4.0–4.5 · 3.0–3.5 · 2.0–2.5 · 0.5–1.5 · **UNRATED**) ·
-**Enjoyment** (+ UNSET) · **Year** by decade · **Kind**. Five, and `Rewatched` is one of them
+**Enjoyment** (+ UNSET) · **Year** by decade. (**Kind** left on 2026-12-27, §17.14.) Four, and `Rewatched` is one of them
 rather than a header hexagon — it was promoted to a button in a first draft and put back,
 because putting one filter in two places is how a page starts lying about its own state.
 
@@ -10673,11 +10673,41 @@ to leave eleven rows for three thousand entries.
 - **Prose saves within `SAME_EDIT_S` are one change**, and the words are never copied.
 - **`schema_version` stays 1.** The tables are additive, and a bump would make an older build
   refuse the whole log.
-- **Shown in Settings → Acc Settings → Watch Totals** (`WatchTotalsScreen`): year, watches,
+- **Shown in Settings → Acc Settings → Film Totals and TV Totals** (`WatchTotalsScreen`, built
+  once per log and never added up, §17.14): year, watches,
   first-time entries. It was first built onto the Log page's count line and taken off on
   request the same day — the figure is wanted, and not in view.
 - **`log_year_start` holds recorded figures only.** A year's column is `NULL`, drawn as a dash,
   where nothing was written down at the time. Rewatches are never worked out for a past year.
+
+### 17.14 Two logs: films and TV shows — ✅ BUILT 2026-12-27
+
+**Asked for as "completely separated".** `user_log.db` is the film log and `tv_log.db`, beside
+it, is the TV log. Each is a whole `UserLog(kind=…)` with its own numbering from #1, reviews,
+counts, tally and modified log. `WatchLogs` holds the pair and rides on `AppContext.logs`; where
+older sections say `ctx.user_log` or `set_user_log` on a page, read `ctx.logs` and `set_logs`.
+
+- **Two files, not a `kind` column.** One table has one counter, so splitting it would have
+  meant renumbering a file nothing can rebuild. `user_log.db` is not touched at all.
+- **Everything already logged stays a film.** It all came from the film books. Three entries
+  are titles IMDb calls television (#622, #1586, #2200); an entry stays in the log it is in,
+  whatever the library says (`WatchLogs.for_title`).
+- **A new entry goes by `Library.log_kind`**: the library's `media_kind`, except that
+  television which is only one video is a film (Ian, 2026-12-28). A special always is; a
+  miniseries is when it is held as one video, no episodes or parts; a series never is, even with
+  one file owned. IMDb's `title_type` in `online_data.db` tells them apart, and without that file
+  television stays television. It moves nothing on Explore. A typed title goes by which log is open.
+  A title is never in both: picking one held by the other log opens it there.
+- **Manual ids** are `manual-<n>` for films and `manual-tv-<n>` for shows, so an id names one
+  entry across both files.
+- **The Log page** has Explore's `SourceToggle` at the left of its header. Switching resets the
+  view as an account swap does. The Films / Series filter went with it.
+- **Only "has this been logged" is asked of both** (the mark, Hide → Logged). Explore's *Your
+  highest rated* ranks the log its own toggle names.
+- **Remote:** `GET /log` is films, `GET /log?kind=tv` is shows; a typed show is posted with
+  `"kind": "tv"`. The client has to ask for the second list. **Truly** gets two headed lists
+  from `read_watch_log`, whose arguments are unchanged.
+- **Backup** takes `tv_log.db` as well.
 
 ---
 

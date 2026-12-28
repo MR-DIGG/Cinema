@@ -334,9 +334,9 @@ class RemoteServer(QObject):
         profile = getattr(w, "profile", None)
         if profile is not None:
             profile.profile_changed.connect(lambda: self._bump("profile"))
-        log = getattr(w, "user_log", None)
-        if log is not None:
-            log.log_changed.connect(lambda: self._bump("log"))
+        logs = getattr(w, "logs", None)
+        if logs is not None:
+            logs.log_changed.connect(lambda: self._bump("log"))
         tags = getattr(w, "tags", None)
         if tags is not None:
             tags.tags_changed.connect(lambda _n="": self._bump("tags"))
@@ -628,8 +628,16 @@ class _Api:
         return self.w.library
 
     @property
-    def log(self):
-        return self.w.user_log
+    def logs(self):
+        return self.w.logs
+
+    def _log_of(self, media_id: str):
+        """The film log or the TV log, whichever this title is in or belongs
+        in (``MainWindow._log_for``'s answer)."""
+        return self.w._log_for(self.account_id(), media_id,
+                               self.library.hydrate(MediaRef(media_id=media_id))
+                               if self.library is not None and media_id
+                               else None)[0]
 
     @property
     def tags(self):
@@ -1354,11 +1362,17 @@ class _Api:
         return self.remote.on_gui(work)
 
     # ---------------------------------------------------------------- log
-    def log_page(self) -> dict:
-        """The whole ledger, joined — ``LogPage.rebuild`` as JSON.  Filter,
-        search and sort happen on the client, as they do on the page."""
+    def log_page(self, q: dict) -> dict:
+        """One whole ledger, joined — ``LogPage.rebuild`` as JSON.  Filter,
+        search and sort happen on the client, as they do on the page.
+
+        ``?kind=tv`` is the TV log; anything else is the films.  Never both:
+        they are numbered separately, so a mixed list would repeat numbers."""
+        kind = "tv" if (q.get("kind") or [""])[0] == "tv" else "movie"
+
         def work():
-            log, lib = self.log, self.library
+            log = self.logs.for_kind(kind) if self.logs is not None else None
+            lib = self.library
             account = self.account_id()
             rows = []
             if log is not None and account:
@@ -1378,8 +1392,7 @@ class _Api:
                         "year": (e.manual_year if e.is_manual
                                  else (item.year if item else None)),
                         "kind_text": ("MANUAL" if e.is_manual else
-                                      ("TV" if item is not None
-                                       and item.media_kind == "tv" else "FILM")),
+                                      ("TV" if kind == "tv" else "FILM")),
                         "star_halves": e.star_halves,
                         "enjoyment": e.enjoyment_score,
                         "watch_count": e.watch_count, "note": e.log_text,
@@ -1388,6 +1401,7 @@ class _Api:
                     })
             return {
                 "account": self._account_json(),
+                "kind": kind,
                 "rows": rows,
                 "total": int(log.entry_count(account)) if log and account else 0,
                 "rewatched": (int(log.rewatch_count(account))
@@ -1399,9 +1413,10 @@ class _Api:
 
     def log_entry(self, q: dict) -> dict:
         def work():
-            log, lib = self.log, self.library
+            lib = self.library
             account = self.account_id()
             media_id = (q.get("media_id") or [""])[0]
+            log = self._log_of(media_id)
             entry = log.entry(account, media_id) if log and account else None
             item = (lib.hydrate(MediaRef(media_id=media_id))
                     if lib is not None and media_id else None)
@@ -1416,12 +1431,15 @@ class _Api:
 
     def log_write(self, body: dict) -> dict:
         def work():
-            log = self.log
             account = self.account_id()
-            if log is None or not account:
+            if self.logs is None or not account:
                 raise RemoteError(503, "no log")
             action = str(body.get("action") or "")
             media_id = str(body.get("media_id") or "")
+            # A typed title is in no library, so only the client can say it is
+            # a show: ``"kind": "tv"``.
+            log = (self.logs.for_kind(str(body.get("kind") or ""))
+                   if action == "manual" else self._log_of(media_id))
             result = None
             if action == "add":
                 result = log.add_entry(
@@ -1464,9 +1482,10 @@ class _Api:
                 return {"ok": bool(ok), "entry": log_entry_json(result),
                         "reason": "" if ok else (log.error() or "not saved")}
             elif action == "attach":
-                ok = log.attach(account, media_id,
-                                str(body.get("target_media_id") or ""),
-                                str(body.get("media_title") or ""))
+                target = str(body.get("target_media_id") or "")
+                ok = (not self.logs.is_logged(account, target)
+                      and log.attach(account, media_id, target,
+                                     str(body.get("media_title") or "")))
                 return {"ok": bool(ok)}
             elif action == "delete":
                 ok = log.delete_entry(account, media_id)
@@ -1970,7 +1989,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_log(self, api, segs, q):
         if len(segs) == 2 and segs[1] == "entry":
             return self._json(200, api.log_entry(q))
-        self._json(200, api.log_page())
+        self._json(200, api.log_page(q))
 
     def _get_events(self, api, segs, q):
         """Server-sent events: one line per change, a keepalive comment every

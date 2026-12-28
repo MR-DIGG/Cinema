@@ -708,7 +708,7 @@ class ExplorePage(QWidget):
         self.apply_filters()
 
     # --------------------------------------------------------------- the log
-    def set_user_log(self, log):
+    def set_logs(self, log):
         """Hand the page §17's log — ``MainWindow``, once, like the rest.
 
         This page held no reference to it at all until 2026-08-24, which is why
@@ -952,14 +952,17 @@ class ExplorePage(QWidget):
     def _rated_library_ids(self, account_id: str) -> tuple:
         """Row 9's ranking for one account, or ``()`` before the log exists.
 
-        A method rather than a bound `UserLog` attribute so that a page built
-        before `set_user_log` — which is every page, for the first moments of a
+        A method rather than a bound `WatchLogs` attribute so that a page built
+        before `set_logs` — which is every page, for the first moments of a
         boot — answers empty instead of raising.  `RailPool` treats empty as
         "no row 9", and the rail is simply not offered.
         """
         if self._log is None or not account_id:
             return ()
-        return self._log.rated_library_ids(account_id)
+        # One log at a time: ranking films against shows would break ties on
+        # two numberings that have nothing to do with each other.
+        kind = "tv" if self.source_toggle.source() == "tv" else "movie"
+        return self._log.for_kind(kind).rated_library_ids(account_id)
 
     def _rated_rank_now(self) -> tuple:
         """Row 9's ranking as it stands, cut to what a rail can hold.

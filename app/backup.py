@@ -43,7 +43,7 @@ from .local_data import paths as local_paths
 #: What goes in, by name.  ``config.json`` and ``preferences.json`` are
 #: rebuildable by hand but not by the app — the root folder list is the whole
 #: of Scan's input — so they ride along; they are small.
-USER_FILES = ("profiles.json", "user_log.db", "user_tag.db",
+USER_FILES = ("profiles.json", "user_log.db", "tv_log.db", "user_tag.db",
               "title_still.db", "config.json", "preferences.json")
 SQLITE_FILES = {name for name in USER_FILES if name.endswith(".db")}
 

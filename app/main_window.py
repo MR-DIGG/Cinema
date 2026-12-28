@@ -51,8 +51,8 @@ class MainWindow(QMainWindow):
         self.tags = getattr(ctx, "tags", None) if ctx is not None else None
         # The fourth, and the first that is per-account: the Log page has to
         # ask the profile which account before it can ask this anything.
-        self.user_log = (getattr(ctx, "user_log", None)
-                         if ctx is not None else None)
+        # Films and TV shows are separate logs; ``logs`` is the pair.
+        self.logs = getattr(ctx, "logs", None) if ctx is not None else None
         # The fifth (§11.8, §11.9): app-wide, not per account, and this
         # window is the one thing that turns a playback change into a new
         # libVLC instance, because it is the one thing that owns the player.
@@ -171,8 +171,8 @@ class MainWindow(QMainWindow):
         self.player_page.log_requested.connect(self.open_log_entry_over_player)
         self.player_page.set_logged_for(self.is_title_logged)
         self.player_page.set_picture_rect_for(self.picture_rect_for_file)
-        if self.user_log is not None:
-            self.user_log.log_changed.connect(self.player_page.refresh_logged)
+        if self.logs is not None:
+            self.logs.log_changed.connect(self.player_page.refresh_logged)
 
         self.home_page.settings_button.clicked.connect(self.open_settings)
         self.home_page.top4_settings_requested.connect(self.open_top_4_settings)
@@ -272,11 +272,11 @@ class MainWindow(QMainWindow):
         # ``Logged`` mark on both pages had nothing to ask, so it was hollow
         # over every title in the app.  Two lines, and they come before
         # anything that reads them.
-        self.explore_page.set_user_log(self.user_log)
-        self.home_page.set_user_log(self.user_log)
+        self.explore_page.set_logs(self.logs)
+        self.home_page.set_logs(self.logs)
         self.log_page.set_library(self.library)
         self.log_page.set_profile(self.profile)
-        self.log_page.set_user_log(self.user_log)
+        self.log_page.set_logs(self.logs)
 
         # The libVLC-missing state used to be a subtitle under the home page's
         # wordmark, and Facet deletes both — ``ROUGH_UI_DEVELOPMENT.md`` §10.5
@@ -496,9 +496,9 @@ class MainWindow(QMainWindow):
         same set-versus-callable split ``TileRow.set_watchlist`` records, and
         the reason Decision 1 gave the two questions two names (§19.1).
         """
-        if self.user_log is None or self.profile is None:
+        if self.logs is None or self.profile is None:
             return frozenset()
-        return self.user_log.logged_library_ids(self.profile.live_account_id())
+        return self.logs.logged_library_ids(self.profile.live_account_id())
 
     def refresh_watchlist_add(self):
         """The count is the feedback, and it is read off the file."""
@@ -1094,7 +1094,7 @@ class MainWindow(QMainWindow):
 
         **Both reads are guarded**, and that is not defensive habit: every
         other read of either object in this file is guarded, because
-        ``self.user_log`` is a ``getattr(ctx, "user_log", None)`` and a
+        ``self.logs`` is a ``getattr(ctx, "logs", None)`` and a
         hand-built window — which is exactly what ``smoke_test.py``
         constructs — may have neither.  With no log the panel opens in its
         ``NEW`` state and writes nothing, rather than raising.
@@ -1104,17 +1104,14 @@ class MainWindow(QMainWindow):
             self._log_popup.closed.connect(self.close_log_entry)
         account = (self.profile.live_account_id()
                    if self.profile is not None else "")
-        entry = next_index = None
-        if self.user_log is not None and account:
-            entry = self.user_log.entry(account, media_id)
-            next_index = self.user_log.next_log_index(account)
         # The title is a **snapshot** the entry keeps for ever (§17.1): the log
         # outlives every rebuild of the library it describes, and an entry that
         # cannot name its own subject is a lost review.  ``open_modify`` reads
         # it the same way, from the same call.
         item = (self.library.hydrate(MediaRef(media_id=media_id))
                 if self.library is not None else None)
-        self._log_popup.set_log(self.user_log, account)
+        log, entry, next_index = self._log_for(account, media_id, item)
+        self._log_popup.set_log(log, account)
         self._log_popup.setGeometry(self.rect())
         self._log_popup.show()
         self._log_popup.raise_()
@@ -1122,6 +1119,16 @@ class MainWindow(QMainWindow):
                                 title=getattr(item, "title_text", "")
                                 or media_id)
         self._log_popup.setFocus()
+
+    def _log_for(self, account: str, media_id: str, item):
+        """``(log, entry, next ordinal)`` for one title — the film log or the
+        TV log, whichever it is in or belongs in."""
+        if self.logs is None or not account:
+            return None, None, None
+        kind = (self.library.log_kind(item)
+                if self.library is not None and item is not None else "")
+        log = self.logs.for_title(account, media_id, kind)
+        return log, log.entry(account, media_id), log.next_log_index(account)
 
     def close_log_entry(self):
         if self._log_popup is not None:
@@ -1132,10 +1139,10 @@ class MainWindow(QMainWindow):
         """``HomePage.title_logged``'s answer, for the player's control:
         ``is_logged`` and not ``logged_library_ids`` — truthful per title,
         manual entries included (§19.1)."""
-        if self.user_log is None or self.profile is None or not media_id:
+        if self.logs is None or self.profile is None or not media_id:
             return False
-        return bool(self.user_log.is_logged(self.profile.live_account_id(),
-                                            media_id))
+        return bool(self.logs.is_logged(self.profile.live_account_id(),
+                                        media_id))
 
     def picture_rect_for_file(self, file_id: int, probe_signature: str):
         """The stored ``crop.json`` rectangle for one file, in source pixels,
@@ -1175,15 +1182,12 @@ class MainWindow(QMainWindow):
         popup = self._player_log_popup
         account = (self.profile.live_account_id()
                    if self.profile is not None else "")
-        entry = next_index = None
-        if self.user_log is not None and account:
-            entry = self.user_log.entry(account, media_id)
-            next_index = self.user_log.next_log_index(account)
         item = (self.library.hydrate(MediaRef(media_id=media_id))
                 if self.library is not None else None)
         page.hold_chrome(True)
         top_left = page.mapToGlobal(QPoint(0, 0))
-        popup.set_log(self.user_log, account)
+        log, entry, next_index = self._log_for(account, media_id, item)
+        popup.set_log(log, account)
         popup.setGeometry(top_left.x(), top_left.y(),
                           page.width(), page.height())
         popup.show()
@@ -1305,7 +1309,7 @@ class MainWindow(QMainWindow):
             # three, so the window never has to be told twice.
             self._settings_window = SettingsWindow(self, self.profile,
                                                    self.library,
-                                                   self.user_log,
+                                                   self.logs,
                                                    self.preferences)
             self._settings_window.manage_data_requested.connect(
                 self.open_manage_data)

@@ -1350,6 +1350,8 @@ class Library(QObject):
         #: what ``reload()`` goes through — so a finished Match cannot leave a
         #: window pointing at a file id that no longer means the same file.
         self._still_source_cache = {}
+        #: ``_one_video_ids``'s answer, or ``None`` before it is asked.
+        self._one_video = None
         #: Whether ``matched_title_search_name`` is present.  Deliberately
         #: NOT in ``REQUIRED_TABLES``: a library published before the
         #: search index existed is perfectly usable, and every other query
@@ -1402,6 +1404,7 @@ class Library(QObject):
         self._built_at = ""
         self._error = ""
         self._still_source_cache = {}
+        self._one_video = None
         self._has_search_names = False
         try:
             with self._read() as con:
@@ -1438,6 +1441,57 @@ class Library(QObject):
         """Re-read the header and tell everyone.  What a finished Match costs."""
         self.open()
         self.library_changed.emit()
+
+    def log_kind(self, item) -> str:
+        """``movie`` or ``tv`` — which of the two logs a title belongs in.
+
+        ``media_kind``, except that television which is only one video is a
+        film (Ian, 2026-12-28).  A question about the *log*: the title stays
+        where IMDb puts it everywhere else.
+        """
+        kind = getattr(item, "media_kind", "") or "movie"
+        if kind == "tv" and item.media_id in self._one_video_ids():
+            return "movie"
+        return kind
+
+    def _one_video_ids(self) -> frozenset:
+        """The owned television titles that are one video, once per library.
+
+        A special always is.  A miniseries is when it is held as a single
+        video — no episodes, no parts; a second copy of it changes nothing.  A
+        series never is, however little of it is owned: one stray *Doctor Who*
+        file is not a film.  Only the catalogue tells those three apart, so
+        without one every television title stays television.
+        """
+        if self._one_video is not None:
+            return self._one_video
+        found = set()
+        try:
+            with self._read() as con:
+                whole = [r[0] for r in con.execute(
+                    "SELECT t.tconst FROM matched_title t"
+                    " WHERE t.media_kind = 'tv' AND NOT EXISTS ("
+                    "  SELECT 1 FROM matched_title_file f"
+                    "   WHERE f.tconst = t.tconst"
+                    "     AND (f.file_role = 'episode'"
+                    "          OR f.part_number IS NOT NULL))")]
+            cat = sqlite3.connect(
+                (self.data_dir() / "online_data.db").as_uri() + "?mode=ro",
+                uri=True, timeout=1)
+            try:
+                for tconst in whole:
+                    row = cat.execute("SELECT title_type FROM title"
+                                      " WHERE tconst = ?", (tconst,)).fetchone()
+                    if row and row[0] in ("tvSpecial", "tvMiniSeries"):
+                        found.add(tconst)
+            finally:
+                cat.close()
+        except (OSError, sqlite3.Error):
+            # No catalogue, or one being rebuilt.  Not remembered, so the next
+            # question asks again.
+            return frozenset()
+        self._one_video = frozenset(found)
+        return self._one_video
 
     def is_available(self) -> bool:
         return self._available

@@ -51,7 +51,7 @@ What Truly may do, and nothing else:
 
 | Command | What it does | Kind |
 |---|---|---|
-| `read_watch_log` | Reads the watch diary (Log page). Never writes it. | looks |
+| `read_watch_log` | Reads the film and TV diaries (Log page), listed separately. Never writes them. | looks |
 | `list_watchlist` | Lists the watchlist. | looks |
 | `add_to_watchlist` | Adds a title from the library to the watchlist. | adds |
 | `remove_from_watchlist` | Takes a title off the watchlist. | removes |

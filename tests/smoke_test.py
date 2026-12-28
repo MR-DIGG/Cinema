@@ -2170,24 +2170,24 @@ def log_checks(mw, state):
     check("the Log page says nothing about years",
           not hasattr(page, "year_action"))
     from app.settings_window import SettingsWindow
-    _sw = SettingsWindow(profile=mw.profile, user_log=mw.user_log)
+    _sw = SettingsWindow(profile=mw.profile, logs=mw.logs)
     _sw.show()
     _sw.show_account()
     app.processEvents()
     shot(_sw, "settings_account")
     press(_sw.account_screen.totals_row)
     _totals = _sw.totals_screen
-    check("Account Settings opens Watch Totals",
+    check("Account Settings opens Film Totals",
           _sw.pages.currentWidget() is _totals)
     _acct = mw.profile.live_account_id()
-    _was = mw.user_log.year_totals(_acct)[0]
-    mw.user_log.add_entry(_acct, "tt0777001", "Tally Fixture")
+    _was = mw.logs.films.year_totals(_acct)[0]
+    mw.logs.films.add_entry(_acct, "tt0777001", "Tally Fixture")
     check("a new entry moves both of this year's figures",
           _totals.lines()[0] == (str(_was.year), str(_was.watches + 1),
                                  str(_was.new_entries + 1)))
-    mw.user_log.delete_entry(_acct, "tt0777001")
+    mw.logs.films.delete_entry(_acct, "tt0777001")
     check("deleting the entry takes it back off",
-          mw.user_log.year_totals(_acct)[0] == _was)
+          mw.logs.films.year_totals(_acct)[0] == _was)
     # Nine years, some half-recorded, on a log of its own.
     _tl = UserLog(sandbox / "totals-screen.db")
     _tl.open()
@@ -2337,7 +2337,7 @@ def log_checks(mw, state):
     # store, every mutator took its ``None`` branch, and the page rendered
     # perfectly while recording nothing.  A render check cannot see that.
     acct = mw.profile.live_account_id()
-    log = mw.user_log
+    log = mw.logs.films
     before = log.entry_count(acct)
     spent = log.next_log_index(acct)
     fresh_id = None
@@ -2444,7 +2444,161 @@ def log_checks(mw, state):
     page.close_band()
     check("the ledger picked all of it up without being told",
           any(r.media_id == fresh_id for r in page.ledger.rows()))
+    _two_logs_checks(mw, state, page, acct)
     mw.show_home()
+
+
+def _two_logs_checks(mw, state, page, acct):
+    """Films and TV shows share nothing: file, numbers, reviews or totals."""
+    from app.settings_window import SettingsWindow
+    from app.user_log import WatchLogs
+
+    section("the logs — films and TV shows, apart")
+    films, tv = mw.logs.films, mw.logs.tv
+    check("two files, side by side",
+          films.db_path().name == "user_log.db"
+          and tv.db_path().name == "tv_log.db"
+          and films.db_path().parent == tv.db_path().parent
+          and tv.db_path().is_file())
+    show = next(r for r in state["rows"] if r["media_kind"] == "tv"
+                and not mw.logs.is_logged(acct, r["tconst"]))
+    sid, stitle = show["tconst"], show["title_text"]
+    film_rows = films.entries(acct)
+    film_next = films.next_log_index(acct)
+    film_years = films.year_totals(acct)
+
+    page._filters = {"rewatched": True}
+    page.show_kind("tv")
+    app.processEvents()
+    check("the toggle opens the TV log, empty and unfiltered",
+          page.kind() == "tv" and page.ledger.rows() == ()
+          and not page._filters)
+    page.band.commit_prose()
+    page.start_new_entry()
+    check("which numbers from its own #1", page.band._next_index == 1)
+    page._on_title_query(stitle)
+    offered = [i for i in (page.suggestions.item_for(r["tconst"])
+                           for r in state["rows"]) if i is not None]
+    check("and offers only shows",
+          offered and all(i.media_kind == "tv" for i in offered))
+    page._on_suggestion(sid)
+    page.band.rating.set_star_halves(7)
+    page.band._step_watch(1)
+    app.processEvents()
+    made = tv.entry(acct, sid)
+    check("a show is written to the TV log as #1",
+          made is not None and made.log_index == 1 and made.watch_count == 2)
+    check("and the film log did not move at all",
+          films.entries(acct) == film_rows
+          and films.next_log_index(acct) == film_next
+          and films.year_totals(acct) == film_years)
+    check("its watches are in the TV totals",
+          (tv.year_totals(acct)[0].watches,
+           tv.year_totals(acct)[0].new_entries) == (2, 1))
+    page.close_band()
+    check("its row says TV",
+          [(r.media_id, r.kind_text) for r in page.ledger.rows()]
+          == [(sid, "TV")])
+    typed = tv.add_manual_entry(acct, "A show nobody has", watch_count=5)
+    check("a typed show's id cannot be a typed film's",
+          typed.media_id == "manual-tv-2"
+          and not any(e.media_id == typed.media_id for e in film_rows))
+    app.processEvents()
+    shot(mw, "log_tv")
+
+    mw.open_log_entry(sid)
+    check("the popup opens a show's own entry, from the TV log",
+          mw._log_popup.entry() == tv.entry(acct, sid)
+          and mw._log_popup._log is tv)
+    mw.close_log_entry()
+    check("either log answers whether a title is logged",
+          mw.is_title_logged(sid) and sid in mw.logged_ids())
+
+    # Television that is only one video is a film; a series never is.
+    import tempfile
+    from app.library import Library
+    from app.local_data.schema import MATCHED_SQL
+    one = Path(tempfile.mkdtemp(prefix="cinema-onevideo-"))
+    con = sqlite3.connect(str(one / "matched_data.db"))
+    con.executescript(MATCHED_SQL)
+    cat = sqlite3.connect(str(one / "online_data.db"))
+    cat.execute("CREATE TABLE title (tconst TEXT, title_type TEXT)")
+    want = {}
+    fid = 0
+    for tid, kind, ttype, files, log_kind in (
+            ("tt1", "tv", "tvSpecial", [("main", None)], "movie"),
+            ("tt2", "tv", "tvMiniSeries", [("main", None)], "movie"),
+            ("tt3", "tv", "tvMiniSeries", [("main", None)] * 2, "movie"),
+            ("tt4", "tv", "tvMiniSeries", [("episode", None)] * 2, "tv"),
+            ("tt5", "tv", "tvMiniSeries", [("main", 1), ("main", 2)], "tv"),
+            ("tt6", "tv", "tvSeries", [("main", None)], "tv"),
+            ("tt7", "movie", "movie", [("main", None)], "movie")):
+        con.execute("INSERT INTO matched_title (tconst, media_kind, title_text)"
+                    " VALUES (?, ?, ?)", (tid, kind, tid))
+        cat.execute("INSERT INTO title VALUES (?, ?)", (tid, ttype))
+        for role, part in files:
+            fid += 1
+            con.execute("INSERT INTO matched_title_file (tconst, file_id,"
+                        " file_role, part_number) VALUES (?, ?, ?, ?)",
+                        (tid, fid, role, part))
+        want[tid] = log_kind
+    for c in (con, cat):
+        c.commit()
+        c.close()
+    lib = Library(one)
+    lib.open()
+    from types import SimpleNamespace as _NS
+
+    def kinds():
+        return {t: lib.log_kind(_NS(media_id=t, media_kind="movie"
+                                    if t == "tt7" else "tv")) for t in want}
+    check("one-video television is logged as a film, and nothing else is",
+          kinds() == want)
+    (one / "online_data.db").rename(one / "away.db")
+    lib.open()
+    check("with no catalogue to ask, television stays television",
+          kinds() == {t: "movie" if t == "tt7" else "tv" for t in want})
+
+    # A title IMDb calls television, already logged among the films.
+    special = next(r["tconst"] for r in state["rows"]
+                   if r["media_kind"] == "tv"
+                   and not mw.logs.is_logged(acct, r["tconst"]))
+    films.add_entry(acct, special, "A special")
+    check("an entry stays in the log it is in, whatever the library says",
+          mw.logs.for_title(acct, special, "tv") is films)
+    page.show_kind("tv")
+    page.start_new_entry()
+    page._on_title_query("A sp")
+    page.suggestions.item_for = lambda _m: None
+    page._on_suggestion(special)
+    del page.suggestions.item_for
+    check("picking it on the TV side opens the film entry instead",
+          page.kind() == "movie" and tv.entry(acct, special) is None
+          and page.band.entry() is not None
+          and page.band.entry().media_id == special)
+    page.close_band()
+    films.delete_entry(acct, special)
+
+    sw = SettingsWindow(profile=mw.profile, logs=mw.logs)
+    sw.show()
+    sw.show_account()
+    app.processEvents()
+    press(sw.account_screen.tv_totals_row)
+    check("TV Totals is a screen of its own",
+          sw.pages.currentWidget() is sw.tv_totals_screen
+          and sw.tv_totals_screen.lines()[0][1:] == ("7", "2")
+          and sw.totals_screen.lines()[0][1:] != ("7", "2"))
+    shot(sw, "settings_tv_totals")
+    press(sw.tv_totals_screen.back)
+    sw.close()
+
+    again = WatchLogs(films.db_path())
+    again.open()
+    check("both survive a restart, still apart",
+          len(again.tv.entries(acct)) == 2
+          and again.films.entries(acct) == films.entries(acct))
+    for e in tv.entries(acct):
+        tv.delete_entry(acct, e.media_id)
 
 
 def _reveals_to_slot(page) -> bool:
@@ -3666,7 +3820,7 @@ def home_checks(mw, state):
     # day nothing was.  So: write an entry through the log, emit what a real
     # write emits, and read the mark back.
     _acct = mw_of(page).profile.live_account_id()
-    _log = mw_of(page).user_log
+    _log = mw_of(page).logs.films
     _had = _log.entry(_acct, "tt9000001")
     if _had is None:
         _log.add_entry(_acct, "tt9000001", "Fixture One")
@@ -3747,7 +3901,7 @@ def home_checks(mw, state):
     # a render check cannot see a ``LOG`` button wired to ``closed``, which is
     # what this one was for a day.
     _lep_acct = win.profile.live_account_id()
-    _lep_log = win.user_log
+    _lep_log = win.logs.films
     _subject = lep.media_id()
     if _lep_log.entry(_lep_acct, _subject) is not None:
         _lep_log.delete_entry(_lep_acct, _subject)
@@ -5598,7 +5752,7 @@ def explore_checks(mw, state):
     # library.  So the assertion is that the count **moved by the number of
     # entries that name an owned title**, and that it did not move to zero.
     _ex_acct = mw.profile.live_account_id()
-    _ex_log = mw.user_log
+    _ex_log = mw.logs.films
     _mine = [t.item.media_id for r in page._rail_rows for t in r.tiles]
     _victim = next((m for m in _mine
                     if _ex_log.entry(_ex_acct, m) is None), None)
@@ -6313,7 +6467,7 @@ def profile_screen_checks(mw, sw, state):
     # — a check that only asserted ``set_markable`` would pass against a screen
     # holding no log at all, which is what it held for a day.
     _sw_acct = profile.live_account_id()
-    _sw_log = mw.user_log
+    _sw_log = mw.logs.films
     _marked_id = panel.rows()[0][0]
     _had_sw = _sw_log.entry(_sw_acct, _marked_id)
     if _had_sw is None:
@@ -9382,7 +9536,7 @@ def settings_checks(mw, state):
     check("the root is the screen it opens on",
           sw.pages.currentIndex() == sw.ROOT
           and sw.pages.currentWidget() is root)
-    check("eight screens in the stack", sw.pages.count() == 8)
+    check("nine screens in the stack", sw.pages.count() == 9)
     rows = list(root.nav_rows()) + [root.close_row]
     # Five since 2026-09-05: Playback (§11.9) is the second row.  Six since
     # 2026-09-06: Remote (§11.10) is the third.  Seven since 2026-09-20:
@@ -13865,14 +14019,14 @@ def end_roll_checks(mw, state):
     acct = mw.profile.live_account_id()
     logged_id = None
     for r in state["rows"]:
-        if mw.user_log.entry(acct, r["tconst"]) is not None:
+        if mw.logs.films.entry(acct, r["tconst"]) is not None:
             logged_id = r["tconst"]
             break
     if logged_id is None:
         # The live account may have changed hands since the log checks ran;
         # one entry of its own is all this needs.
         for r in state["rows"]:
-            if mw.user_log.add_entry(acct, r["tconst"],
+            if mw.logs.films.add_entry(acct, r["tconst"],
                                      r["title_text"]) is not None:
                 logged_id = r["tconst"]
                 break
@@ -15286,10 +15440,11 @@ def binge_playback_backup_checks(mw, state):
     con.execute("CREATE TABLE log_entry (x)")
     con.execute("INSERT INTO log_entry VALUES (42)")
     con.commit()                      # committed, but still in the -wal
+    shutil.copy2(data / "user_log.db", data / "tv_log.db")
     target, names = BK.make_backup(data, dest, keep=3)
     check("a zip appears, named for the moment, holding what exists",
           target.exists() and target.name.startswith(BK.BACKUP_PREFIX)
-          and names == ["profiles.json", "user_log.db"])
+          and names == ["profiles.json", "user_log.db", "tv_log.db"])
     import zipfile
     out = Path(tempfile.mkdtemp(prefix="cinema-bk-out-"))
     zipfile.ZipFile(target).extractall(out)
@@ -15924,11 +16079,11 @@ def remote_checks(mw, state):
     # expectations are taken from the objects NOW rather than from a fresh
     # profile: the account that is live, the ledger's size, the watchlist.
     account_now = mw.profile.live_account_id()
-    if mw.user_log.entry(account_now, "tt9000005") is not None:
-        mw.user_log.delete_entry(account_now, "tt9000005")
+    if mw.logs.films.entry(account_now, "tt9000005") is not None:
+        mw.logs.films.delete_entry(account_now, "tt9000005")
     mw.profile.clear_resume("tt9000005")
-    log_total_before = mw.user_log.entry_count(account_now)
-    next_index_before = mw.user_log.next_log_index(account_now)
+    log_total_before = mw.logs.films.entry_count(account_now)
+    next_index_before = mw.logs.films.next_log_index(account_now)
     watchlist_before = set(mw.home_page.watchlist_ids()) - {"tt9000005"}
     resume_before = next((ref.media_id for ref in mw.profile.recently_watched()
                           if ref.media_id != "tt9000005"
@@ -16010,6 +16165,11 @@ def remote_checks(mw, state):
                              "field": "log_text", "value": "over the wire"})
         r["log_entry"] = call("/log/entry?media_id=tt9000005", tok)
         r["log1"] = call("/log", tok)
+        r["log_tv_add"] = call("/log", tok, "POST",
+                               {"action": "manual", "kind": "tv",
+                                "media_title": "A show over the wire"})
+        r["log_tv"] = call("/log?kind=tv", tok)
+        r["log2"] = call("/log", tok)
         r["choose"] = call("/choose?source=movies&pull=1", tok)
         r["modify"] = call("/modify/tt9000005", tok)
         r["tag_on"] = call("/tag", tok, "POST",
@@ -16383,8 +16543,14 @@ def remote_checks(mw, state):
           and got["log_entry"][1]["next_log_index"] == next_index_before + 1
           and ok("log1") and got["log1"][1]["rows"][0]["kind_text"] == "FILM"
           and got["log1"][1]["rows"][0]["year"] == 1994
-          and mw.user_log.entry(account_now, "tt9000005").log_text
+          and mw.logs.films.entry(account_now, "tt9000005").log_text
           == "over the wire")
+    check("/log?kind=tv is the TV log, and /log stays films only",
+          ok("log_tv_add") and ok("log_tv") and ok("log2")
+          and got["log_tv"][1]["kind"] == "tv"
+          and [w["title"] for w in got["log_tv"][1]["rows"]]
+          == ["A show over the wire"]
+          and got["log2"][1]["rows"] == got["log1"][1]["rows"])
     check("/choose counts the shelf and pulls one title",
           ok("choose") and got["choose"][1]["count"] > 0
           and len(got["choose"][1]["histogram"]) == theme.COMB_BINS

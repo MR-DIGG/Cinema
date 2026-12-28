@@ -100,6 +100,12 @@ year instead.  Three decisions hang off it:
 * ``attach()`` is the counterpart, and it keeps everything except the identity:
   ``log_index``, the rating, the enjoyment, the count and every word survive,
   because the entry is the same entry — only what it *points at* changes.
+
+**Films and TV shows are two logs, in two files** (2026-12-27).  ``user_log.db``
+holds the films, ``tv_log.db`` the shows, and each has its own numbering, tally
+and modified log because each is simply a ``UserLog`` of its own.  ``WatchLogs``
+holds the pair.  No ``kind`` column: one table would have had one counter, and
+renumbering a file nothing can rebuild was the alternative.
 """
 
 from __future__ import annotations
@@ -138,6 +144,12 @@ WATCH_COUNT_MIN = 1
 #: collide with an IMDb ``tt`` id.  **Not the source of ``is_manual``** — see
 #: the module docstring.
 MANUAL_PREFIX = "manual-"
+
+#: ``media_kind``, the library column's own spelling → that log's file and the
+#: prefix its manual entries carry.  The prefixes differ so that a manual id
+#: names one entry across both files; both begin with ``MANUAL_PREFIX``.
+LOG_FILES = {"movie": "user_log.db", "tv": "tv_log.db"}
+_MANUAL_PREFIXES = {"movie": MANUAL_PREFIX, "tv": MANUAL_PREFIX + "tv-"}
 
 #: Two edits this close together are one act.  Prose is saved 800 ms after every
 #: pause, so without this one review would be fifty rows of ``log_change``; and
@@ -230,15 +242,15 @@ CREATE TABLE IF NOT EXISTS log_meta ( schema_version INTEGER NOT NULL );
 """
 
 
-def user_log_db(create_parent: bool = False) -> Path:
-    """The one file.  Beside ``profiles.json`` and ``user_tag.db``.
+def user_log_db(create_parent: bool = False, kind: str = "movie") -> Path:
+    """One kind's file.  Beside ``profiles.json`` and ``user_tag.db``.
 
     ``create_parent`` defaults to **False**, for the reason ``profiles_json``
     and ``user_tag_db`` both give: merely asking where a file *would* live must
     not mint ``%LOCALAPPDATA%\\Cinéma``.  ``open()`` makes the folder when it
     needs it.
     """
-    return data_dir(create=create_parent) / "user_log.db"
+    return data_dir(create=create_parent) / LOG_FILES[kind]
 
 
 # ================================================================== the entry
@@ -347,8 +359,10 @@ class UserLog(QObject):
     #: argument.
     log_changed = Signal()
 
-    def __init__(self, path=None, parent=None):
+    def __init__(self, path=None, parent=None, kind: str = "movie"):
         super().__init__(parent)
+        #: ``movie`` or ``tv`` — which of the two logs this is.
+        self.kind = kind
         # A **file** path, like ``UserTags``, and not a directory like
         # ``Library``.  The nearest sibling wins: ``Library``'s seam is a
         # folder because it opens two files inside one; this opens exactly one,
@@ -374,7 +388,7 @@ class UserLog(QObject):
     def db_path(self) -> Path:
         """Resolved late, and without creating anything."""
         if self._path is None:
-            self._path = user_log_db(create_parent=False)
+            self._path = user_log_db(create_parent=False, kind=self.kind)
         return self._path
 
     def _connect(self):
@@ -889,7 +903,8 @@ class UserLog(QObject):
             try:
                 con.execute("BEGIN IMMEDIATE")
                 index = self._take_index(con, account_id)
-                key = (MANUAL_PREFIX + str(index)) if manual else str(media_id)
+                key = (_MANUAL_PREFIXES[self.kind] + str(index) if manual
+                       else str(media_id))
                 con.execute(
                     "INSERT INTO log_entry (account_id, media_id, media_title,"
                     " log_index, log_text, star_halves, enjoyment_score,"
@@ -1126,6 +1141,66 @@ class UserLog(QObject):
         self._entries[entry.account_id].pop(entry.media_id, None)
         self.log_changed.emit()
         return True
+
+
+# ================================================================= the pair
+
+class WatchLogs(QObject):
+    """The film log and the TV log, and the questions that need both.
+
+    Anything that writes, counts or numbers entries takes **one** log, from
+    ``for_kind`` or ``for_title``.  What is answered here across the pair is
+    only ever about one title — *has this been logged* — where the answer is
+    the same whichever file holds it.
+    """
+
+    #: Either log changed.
+    log_changed = Signal()
+
+    def __init__(self, films_path=None, tv_path=None, parent=None):
+        super().__init__(parent)
+        if tv_path is None and films_path is not None:
+            # A test that sandboxes one file must not open the real other one.
+            tv_path = Path(films_path).with_name(LOG_FILES["tv"])
+        self.films = UserLog(films_path, self, kind="movie")
+        self.tv = UserLog(tv_path, self, kind="tv")
+        for log in (self.films, self.tv):
+            log.log_changed.connect(self.log_changed)
+
+    def open(self) -> None:
+        self.films.open()
+        self.tv.open()
+
+    def ensure_account(self, account_id: str) -> bool:
+        films = self.films.ensure_account(account_id)
+        return self.tv.ensure_account(account_id) and films
+
+    def for_kind(self, media_kind: str) -> UserLog:
+        return self.tv if media_kind == "tv" else self.films
+
+    def for_title(self, account_id: str, media_id: str,
+                  media_kind: str = "") -> UserLog:
+        """The log a title's entry is in or, with no entry, belongs in.
+
+        ``media_kind`` is ``Library.log_kind``'s answer, not the raw column.
+        The entry wins over it: a title already logged on one side stays there
+        rather than being offered a second entry.
+        """
+        for log in (self.films, self.tv):
+            if log.is_logged(account_id, media_id):
+                return log
+        return self.for_kind(media_kind)
+
+    def entry(self, account_id: str, media_id: str):
+        return self.for_title(account_id, media_id).entry(account_id, media_id)
+
+    def is_logged(self, account_id: str, media_id: str) -> bool:
+        return (self.films.is_logged(account_id, media_id)
+                or self.tv.is_logged(account_id, media_id))
+
+    def logged_library_ids(self, account_id: str) -> frozenset:
+        return (self.films.logged_library_ids(account_id)
+                | self.tv.logged_library_ids(account_id))
 
 
 # ================================================================== guards
