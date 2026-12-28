@@ -1125,8 +1125,9 @@ class MainWindow(QMainWindow):
         TV log, whichever it is in or belongs in."""
         if self.logs is None or not account:
             return None, None, None
-        log = self.logs.for_title(account, media_id,
-                                  getattr(item, "media_kind", ""))
+        kind = (self.library.log_kind(item)
+                if self.library is not None and item is not None else "")
+        log = self.logs.for_title(account, media_id, kind)
         return log, log.entry(account, media_id), log.next_log_index(account)
 
     def close_log_entry(self):

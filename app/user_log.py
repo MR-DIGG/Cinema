@@ -1182,9 +1182,9 @@ class WatchLogs(QObject):
                   media_kind: str = "") -> UserLog:
         """The log a title's entry is in or, with no entry, belongs in.
 
-        The entry wins over the library: IMDb files some specials as
-        television, and one already logged as a film stays a film rather than
-        being offered a second entry.
+        ``media_kind`` is ``Library.log_kind``'s answer, not the raw column.
+        The entry wins over it: a title already logged on one side stays there
+        rather than being offered a second entry.
         """
         for log in (self.films, self.tv):
             if log.is_logged(account_id, media_id):

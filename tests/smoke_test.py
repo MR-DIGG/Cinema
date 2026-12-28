@@ -2467,6 +2467,51 @@ def _two_logs_checks(mw, state, page, acct):
     check("either log answers whether a title is logged",
           mw.is_title_logged(sid) and sid in mw.logged_ids())
 
+    # Television that is only one video is a film; a series never is.
+    import tempfile
+    from app.library import Library
+    from app.local_data.schema import MATCHED_SQL
+    one = Path(tempfile.mkdtemp(prefix="cinema-onevideo-"))
+    con = sqlite3.connect(str(one / "matched_data.db"))
+    con.executescript(MATCHED_SQL)
+    cat = sqlite3.connect(str(one / "online_data.db"))
+    cat.execute("CREATE TABLE title (tconst TEXT, title_type TEXT)")
+    want = {}
+    fid = 0
+    for tid, kind, ttype, files, log_kind in (
+            ("tt1", "tv", "tvSpecial", [("main", None)], "movie"),
+            ("tt2", "tv", "tvMiniSeries", [("main", None)], "movie"),
+            ("tt3", "tv", "tvMiniSeries", [("main", None)] * 2, "movie"),
+            ("tt4", "tv", "tvMiniSeries", [("episode", None)] * 2, "tv"),
+            ("tt5", "tv", "tvMiniSeries", [("main", 1), ("main", 2)], "tv"),
+            ("tt6", "tv", "tvSeries", [("main", None)], "tv"),
+            ("tt7", "movie", "movie", [("main", None)], "movie")):
+        con.execute("INSERT INTO matched_title (tconst, media_kind, title_text)"
+                    " VALUES (?, ?, ?)", (tid, kind, tid))
+        cat.execute("INSERT INTO title VALUES (?, ?)", (tid, ttype))
+        for role, part in files:
+            fid += 1
+            con.execute("INSERT INTO matched_title_file (tconst, file_id,"
+                        " file_role, part_number) VALUES (?, ?, ?, ?)",
+                        (tid, fid, role, part))
+        want[tid] = log_kind
+    for c in (con, cat):
+        c.commit()
+        c.close()
+    lib = Library(one)
+    lib.open()
+    from types import SimpleNamespace as _NS
+
+    def kinds():
+        return {t: lib.log_kind(_NS(media_id=t, media_kind="movie"
+                                    if t == "tt7" else "tv")) for t in want}
+    check("one-video television is logged as a film, and nothing else is",
+          kinds() == want)
+    (one / "online_data.db").rename(one / "away.db")
+    lib.open()
+    check("with no catalogue to ask, television stays television",
+          kinds() == {t: "movie" if t == "tt7" else "tv" for t in want})
+
     # A title IMDb calls television, already logged among the films.
     special = next(r["tconst"] for r in state["rows"]
                    if r["media_kind"] == "tv"

@@ -10686,7 +10686,11 @@ older sections say `ctx.user_log` or `set_user_log` on a page, read `ctx.logs` a
 - **Everything already logged stays a film.** It all came from the film books. Three entries
   are titles IMDb calls television (#622, #1586, #2200); an entry stays in the log it is in,
   whatever the library says (`WatchLogs.for_title`).
-- **A new entry goes by the library's `media_kind`**, or for a typed title by which log is open.
+- **A new entry goes by `Library.log_kind`**: the library's `media_kind`, except that
+  television which is only one video is a film (Ian, 2026-12-28). A special always is; a
+  miniseries is when it is held as one video, no episodes or parts; a series never is, even with
+  one file owned. IMDb's `title_type` in `online_data.db` tells them apart, and without that file
+  television stays television. It moves nothing on Explore. A typed title goes by which log is open.
   A title is never in both: picking one held by the other log opens it there.
 - **Manual ids** are `manual-<n>` for films and `manual-tv-<n>` for shows, so an id names one
   entry across both files.

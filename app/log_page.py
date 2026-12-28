@@ -2082,7 +2082,8 @@ class LogPage(QWidget):
         if not self._pending_attach:
             # Only this log's own kind.  An attach offers both: the entry is
             # already in this log, and IMDb files some films as television.
-            items = tuple(i for i in items if i.media_kind == self._kind)
+            items = tuple(i for i in items
+                          if self._library.log_kind(i) == self._kind)
         if not items:
             self.suggestions.hide()
             return
