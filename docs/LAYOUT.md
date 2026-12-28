@@ -10195,7 +10195,9 @@ by all three, so the chevrons line up in two columns. Lane pitch 80; labels at `
 - **Star rating** — `EntryRating` at mark size 26, pitch 34, filling the slot exactly. **The
   same class §9.7 built**, which takes its mark size as an argument precisely so this row is not
   a second control that could disagree about what half a diamond means. Stepping **left from
-  0.5 lands on UNRATED**; that is how `NULL` is reached and there is no separate control.
+  0.5 lands on UNRATED**, and so does pressing the mark already held. Under the marks a
+  `Clear rating` `TextAction` says it in words, and `NO RATING` stands there when there is none;
+  §9.7's popup carries the same pair.
 - **Enjoyment** — `EntryEnjoymentSegment`, likewise reused. Stepping left from the floor reaches
   unset. **One rule for both nullable lanes.** The chevrons are the `HIT_MIN`-compliant path on
   both; direct clicking a diamond half or a segment cell is convenience, and nothing depends on
@@ -10269,6 +10271,10 @@ controls; it does not gate the write.
 > editor in place, keeping its height so nothing moves under the caret. An abandoned create
 > therefore allocates nothing — which is the whole point, because a `log_index` spent on a
 > mis-click is a permanent hole in the only ordering the file has.
+>
+> **`Log it` is the create for a title with neither**, a `TextAction` at x66 on the foot line,
+> shown once the band names a title and gone once the row exists. Without it a title could not be
+> logged with no rating and no writing.
 >
 > **This did not work when the page first landed**, and the way it failed is worth keeping.
 > `EntryBand.set_log()` had no caller, so the band held no store, **every** mutator took its

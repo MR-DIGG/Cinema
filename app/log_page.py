@@ -1055,6 +1055,9 @@ class EntryBand(QWidget):
                                   gap=theme.SP_S)
         self.rating.star_halves_changed.connect(self._on_rating)
 
+        self.clear_rating = TextAction("Clear rating", self)
+        self.clear_rating.clicked.connect(self.rating.clear)
+
         self.enjoy_left = IconDiamondButton("left", self)
         self.enjoy_right = IconDiamondButton("right", self)
         self.enjoy_left.clicked.connect(lambda: self._step_enjoy(-1))
@@ -1097,6 +1100,7 @@ class EntryBand(QWidget):
         self.title_field.setPlaceholderText("Find a title")
         self.title_field.textChanged.connect(
             lambda t: self.title_query.emit(t.strip()))
+        self.title_field.textChanged.connect(lambda _t: self.sync_actions())
         self.year_field = QLineEdit(self)
         self.year_field.setFrame(False)
         self.year_field.setFont(font_for(theme.T_BODY))
@@ -1110,6 +1114,10 @@ class EntryBand(QWidget):
         self.delete_action = TextAction("Delete entry", self,
                                         tone=theme.DESTRUCTIVE_BASE)
         self.delete_action.clicked.connect(self.delete_requested)
+        #: The create for an entry with nothing to say: a mark or a character
+        #: makes the row by itself, and a title logged with neither has none.
+        self.log_action = TextAction("Log it", self)
+        self.log_action.clicked.connect(self._on_log_it)
         self._foot = ""
 
     # ------------------------------------------------------------- the model
@@ -1191,6 +1199,7 @@ class EntryBand(QWidget):
             mode == self.RECORDED and self._entry is not None
             and self._entry.is_manual)
         self.delete_action.setVisible(mode == self.EDITING)
+        self.sync_actions()
         self.watch_left.setEnabled(
             self._entry is not None and self._entry.watch_count > 1)
         self._layout()
@@ -1200,6 +1209,26 @@ class EntryBand(QWidget):
             self.title_field.setFocus()
         elif mode == self.CREATE:
             self.title_field.setFocus()
+
+    def can_log(self) -> bool:
+        """Whether the create band names a title there is a row to make for.
+
+        A library title counts only while the field still says what was
+        picked; typed over, the pick is no longer what the line names.
+        """
+        if self._entry is not None:
+            return False
+        title = self.title_field.text().strip()
+        if self._mode == self.MANUAL:
+            return bool(title)
+        return (self._mode == self.CREATE and bool(self.pending_media_id)
+                and title == self.pending_title.strip())
+
+    def sync_actions(self):
+        """Show the text actions that would do something right now."""
+        self.log_action.setVisible(self.can_log())
+        self.clear_rating.setVisible(self._mode != self.RECORDED
+                                     and self.rating.star_halves() > 0)
 
     def _toggle_manual(self):
         self.set_mode(self.CREATE if self._mode == self.MANUAL else self.MANUAL)
@@ -1224,6 +1253,7 @@ class EntryBand(QWidget):
         self.edit.move(lx[0] - x0, self._lane_y(0) + theme.SP_L)
         self.rating.move(lx[1] - x0, self._lane_y(0) + theme.SP_L
                          + (theme.SHAPE_ICON - self.rating.height()) // 2)
+        self.clear_rating.move(self.rating.x(), self._rating_foot_y())
 
         top = self._lane_y(0)
         inner_r = self.inner_right()
@@ -1236,6 +1266,9 @@ class EntryBand(QWidget):
         self.delete_action.move(
             theme.LOG_NOTE_X - x0 + theme.LOG_NOTE_W
             - self.delete_action.width(), foot_y)
+        # Not ``Delete entry``'s slot: that one appears the moment the row is
+        # made, and a double press must not log a title and delete it again.
+        self.log_action.move(lx[0] - x0, foot_y)
 
         ty = theme.LOG_BAND_PAD[1] + theme.SP_L
         self.title_field.setGeometry(lx[0] - x0, ty, theme.LOG_TITLE_FIELD_W, 22)
@@ -1243,6 +1276,10 @@ class EntryBand(QWidget):
             lx[0] - x0 + theme.LOG_TITLE_FIELD_W + theme.HEX_PAD_H, ty,
             theme.LOG_YEAR_FIELD_W, 22)
         self.manual_action.move(inner_r - self.manual_action.width(), ty)
+
+    def _rating_foot_y(self) -> int:
+        return round(self.rating.y() + self.rating.mark_rect(0).bottom()
+                     + theme.SP_XS)
 
     def inner_right(self) -> int:
         """``LOG_BAND_INNER_R``, in band coordinates, for the band's real
@@ -1283,7 +1320,12 @@ class EntryBand(QWidget):
         return self._entry is not None
 
     def _on_rating(self, halves: int):
+        self.sync_actions()
+        self.update()
         if self._mode == self.RECORDED or self._log is None:
+            return
+        # Taking a mark off a create is not a reason to make its row.
+        if not halves and self._entry is None:
             return
         if not self._ensure_row():
             return
@@ -1305,6 +1347,18 @@ class EntryBand(QWidget):
             return
         self._write(self._log.bump_watch_count(self._account,
                                                self._entry.media_id, delta))
+
+    def _on_log_it(self):
+        """Log the title as it stands, with whatever has or has not been said."""
+        if self._log is None or not self.can_log():
+            return
+        if not self._ensure_row():
+            self._foot = "not saved"
+            self.update()
+            return
+        self.commit_prose()
+        self._foot = "Logged · saved"
+        self.committed.emit()
 
     def _on_typed(self):
         self._foot = self._word_count()
@@ -1421,6 +1475,11 @@ class EntryBand(QWidget):
         draw_text(p, QRectF(lx[2] - x0, y0, 90, theme.SHAPE_ICON),
                   "—" if not halves else "%g" % (halves / 2.0),
                   theme.T_NUMERAL, theme.TEXT_PRIMARY if live else ter)
+
+        if not halves:
+            draw_text(p, QRectF(self.rating.x(), self._rating_foot_y(),
+                                theme.LOG_MARK_SLOT, theme.RAIL_HEAD_H),
+                      "No rating", theme.T_MICRO, sec if live else ter)
 
         y2 = self._lane_y(2) + theme.SP_L
         draw_text(p, QRectF(lx[1] - x0, y2, theme.LOG_MARK_SLOT,
@@ -2136,6 +2195,7 @@ class LogPage(QWidget):
         self.band.set_title(title)
         self.band.pending_media_id = media_id
         self.band.pending_title = title
+        self.band.sync_actions()
         self.band.update()
 
     def _materialise(self):
@@ -2153,17 +2213,21 @@ class LogPage(QWidget):
         account = self._account()
         if not account:
             return
-        title, year, _halves, _prose = self.band.draft()
+        # The rating goes in with the row: one picked before the title was is
+        # already on the band, and no later change would come to write it.
+        title, year, halves, _prose = self.band.draft()
         if self.band.mode() == self.band.MANUAL:
             if not title:
                 return
-            entry = self._log.add_manual_entry(account, title, year or None)
+            entry = self._log.add_manual_entry(account, title, year or None,
+                                               star_halves=halves or None)
         else:
             media_id = self.band.pending_media_id
             if not media_id:
                 return
             entry = self._log.add_entry(account, media_id,
-                                        self.band.pending_title or title)
+                                        self.band.pending_title or title,
+                                        star_halves=halves or None)
         if entry is not None:
             self.band.adopt(entry)
 
