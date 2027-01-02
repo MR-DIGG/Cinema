@@ -2669,6 +2669,129 @@ def check_tier2_is_reachable() -> None:
           source.index("place_seasons(") > source.index("_retry_parked("))
 
 
+def check_second_look() -> None:
+    """`match.second_look`: a looser question, and the evidence it demands."""
+    print("match.second_look")
+    from .match import second_look
+
+    class Titles:
+        """An index of a few titles: ``(name, tconst, kind, year, end, min, votes)``."""
+        def __init__(self, rows, seasons=None):
+            self.rows = {}
+            for name, tconst, kind, year, end, minutes, votes in rows:
+                self.rows.setdefault(match_parse.normalise(name), []).append(
+                    _Row(tconst=tconst, media_kind=kind, year=year,
+                         end_year=end, runtime_min=minutes, imdb_votes=votes))
+            self._seasons = seasons or {}
+
+        def titles_named(self, norm):
+            return self.rows.get(norm, [])
+
+        def seasons(self, tconst):
+            return self._seasons.get(tconst, {})
+
+    def movie(name, tconst, year, minutes, votes=10000):
+        return (name, tconst, "movie", year, None, minutes, votes)
+
+    films = Titles([
+        movie("Alien", "tt_alien", 1979, 117),
+        movie("Alien: Covenant", "tt_covenant", 2017, 122),
+        movie("Covenant", "tt_other", 2017, 90),
+        movie("Furious 7", "tt_f7", 2015, 137),
+        movie("Aliens", "tt_aliens", 1986, 137),
+        movie("Elektra", "tt_elektra", 2005, 97, 100000),
+        movie("Elektra", "tt_elektra_obscure", 2005, 102, None),
+        movie("Twins", "tt_twin_a", 2000, 90), movie("Twins", "tt_twin_b", 2000, 91),
+        movie("The Castle of Cagliostro", "tt_castle", 1979, 100),
+        movie("2012", "tt_2012", 2012, 90),
+    ])
+
+    def film(name, minutes):
+        return second_look.film(name, minutes * 60, films.titles_named)
+
+    eq("an order number, a genre and a dash do not hide the title",
+       film("06 Alien - Covenant - Horror 2017 Eng 1080p [H264]", 122),
+       "tt_covenant")
+    eq("a number on the junk list is still part of a title",
+       film("Furious 7 2015 1080p BluRay AAC 2.0x2", 137), "tt_f7")
+    eq("the wrong length is refused", film("01 Aliens 1986", 100), None)
+    eq("a longer cut may run over when the name says so",
+       film("02 Aliens (1986) Special Edition", 154), "tt_aliens")
+    eq("and not when it does not", film("02 Aliens (1986)", 154), None)
+    eq("a piece of a longer title is refused",
+       film("Alien - Covenant 2017", 90), None)
+    eq("an obscure namesake is not taken when the famous one misfits",
+       film("x Elektra 2005", 102), None)
+    eq("two titles that fit equally are neither", film("Twins 2000", 90), None)
+    eq("no year: three words and the length",
+       film("Lupin - The Castle of Cagliostro [1080p]", 101), "tt_castle")
+    eq("no year: a short name is refused", film("Furious 7", 137), None)
+    eq("a name that is only a year is not a title", film("2012", 90), None)
+    eq("no length, no answer",
+       second_look.film("Aliens 1986", None, films.titles_named), None)
+
+    shows = Titles([
+        ("Lupin III", "tt_1971", "tv", 1971, 1972, 25, 5000),
+        ("Lupin III Part 6", "tt_part6", "tv", 2021, 2022, 25, 900),
+        ("Lupin III Part IV", "tt_part4", "tv", 2015, 2015, 25, 900),
+        ("Lupin Zero", "tt_zero", "tv", 2022, 2023, 25, 400),
+        ("Pokemon", "tt_pokemon", "tv", 1997, 2023, 25, 50000),
+        ("Pokemon Chronicles", "tt_chron", "tv", 2006, 2006, 25, 900),
+    ], {"tt_1971": {1: (23, 1971, 1972)}, "tt_part6": {6: (24, 2021, 2022)},
+        "tt_part4": {1: (14, 2015, 2015), 2: (12, 2015, 2015)},
+        "tt_zero": {1: (6, 2022, 2023)},
+        "tt_pokemon": {1: (200, 1997, 2002)}, "tt_chron": {1: (22, 2006, 2006)}})
+
+    def series(name, highest):
+        return second_look.series(name, highest, shows.titles_named, shows.seasons)
+
+    eq("S06 is Part 6 when the catalogue calls it that",
+       series("[LostYears] Lupin III S06 (WEB 1080p) [Dual-Audio]", 24),
+       ("tt_part6", 6))
+    eq("an episode range in the folder name is not a title",
+       series("[SubsPlease] Lupin Zero (01-06) (1080p) [Batch]", 6),
+       ("tt_zero", None))
+    eq("a series too short for the folder is refused",
+       series("Lupin Zero", 12), None)
+    eq("part of a longer series name is refused",
+       series("Pokemon Chronicles 1998", 20), None)
+
+    # ---- the pass itself ---------------------------------------------------
+    folder = "(2015) Lupin III Part IV Italian Adventure [Dual Audio]-Pixel"
+    paths = {i: "%s/%02d - Something [1080p].mkv" % (folder, i)
+             for i in range(1, 27)}
+    paths[50] = "06 Alien - Covenant - Horror 2017 Eng.mkv"
+    paths[51] = "Show S01E02 Alien - Covenant 2017.mkv"
+    paths[52] = "Alien (1979)/Extras/Alien - Covenant 2017.mkv"
+    files = {i: {"root_id": "r1", "rel_path": p, "duration_s": 122 * 60}
+             for i, p in paths.items()}
+    guesses = {i: match_parse.readings(p) for i, p in paths.items()}
+    match_folder_pass.number_episodes(
+        [(i, "r1", p) for i, p in paths.items()], guesses)
+    both = Titles([])
+    both.rows = {**films.rows, **shows.rows}
+    both._seasons = shows._seasons
+    found = second_look.look(list(paths), files, guesses, both)
+    eq("a folder of episodes goes to its series",
+       {found[i][0] for i in range(1, 27) if i in found}, {"tt_part4"})
+    check("a run longer than any season is left for the catalogue to split",
+          26 in found and found[26][1].episode is None
+          and found[26][1].absolute_episode == 26, str(found.get(26)))
+    check("a loose film is placed as a film",
+          50 in found and found[50][0] == "tt_covenant"
+          and found[50][1].role == "main" and found[50][1].kind is None)
+    check("an S01E02 is never offered to the films", 51 not in found)
+    check("and neither is an extra", 52 not in found)
+    eq("only parked files are looked at",
+       list(second_look.look([50], files, guesses, both)), [50])
+
+    import inspect
+    source = inspect.getsource(worker.Run.stage_match)
+    check("it runs after the tier-2 retry and before the seasons",
+          source.index("_retry_parked(") < source.index("_second_look(")
+          < source.index("place_seasons("))
+
+
 def main() -> int:
     print("app.local_data selftest")
     print("=" * 60)
@@ -2684,6 +2807,7 @@ def main() -> int:
         check_episode_shape()
         check_tier2_carries_end_year(tmp / "tier2")
         check_tier2_is_reachable()
+        check_second_look()
         check_sort_title()
         check_filenames()
         check_tv_filenames()

@@ -7892,6 +7892,43 @@ Chopper's Kingdom in the Strange Animal Island* (tt0997084), a film wearing the 
 live-action's tconst; *Evangelion: Death (True)²* (tt28717062); and `Rebirth.mkv` → the 1995
 series, as the extra it is, IMDb having no row for the half on its own.
 
+##### 11.4.13.11 A second look at what both tiers gave up on — ✅ 2027-01-02
+
+149 files were parked and most of them were obvious to a person. The parser reads ONE title out
+of a name, and these names defeat it in ways that are each reasonable: `06 Alien - Covenant -
+Horror 2017` keeps the order number and the genre and loses `Covenant` as a release group;
+`Furious 7` loses its 7 to the junk list; `2.0x2` in an audio tag reads as season 2; a longer cut
+is the wrong length; `Lupin III S06` is a series the catalogue calls *Part 6*.
+
+**Fixing each in `parse.py` would move files that are placed today.** So the parser is untouched,
+and `match/second_look.py` is offered only what is still parked after the tier-2 retry. It asks
+the catalogue about **every run of words in the name**, which is a far looser question, and so it
+demands far harder evidence: the year AND the length must agree. It answers nothing when a longer
+run is also a title of that year, when a namesake twenty times better known does not fit, or when
+two titles tie. With no year it wants three words, a feature, and two minutes. This is not a
+third tier of the scorer and it lowers neither bar of §11.4.6.
+
+**Television is asked a folder at a time.** The name must start the folder's name — all of it
+when no year vouches — and the series must be able to hold the highest episode there, where *no
+opinion* counts as no. `S06` is also tried as `Part 6`. A run longer than any one season keeps a
+bare number, and §11.4.13.10 splits it: *Part IV*'s 26 files came out as seasons of 14 and 12.
+
+Measured on copies of the live library with the real worker:
+
+| | |
+|---|---|
+| Parked | 149 → **28** |
+| Placed by it, against the same files matched by hand | 121 of 121 the same |
+| Files already placed that moved | **0** of 19,826 |
+| Blind, 4,539 placed films | 3,985 same · 553 no answer · **1** different |
+| Blind, the same films with their years removed | 1,870 same · 2,666 no answer · 3 different |
+| Blind, 14,231 placed episodes | 11,717 same · 2,514 no answer · **0** different |
+
+*Blind* means the pass was asked about files it would never see, and compared with where they
+already are. The placed files mostly carry the house name, which is easier than what parks, so
+those rows measure how rarely it is wrong and not how often it will help. Of the 28 left, 16 are
+titles the August 2026 catalogue does not have. `matched_title.match_method` says `second_look`.
+
 ### 11.8 Back up my data — ✅ BUILT 2026-09-05
 
 **The seventh band in Manage Data**, under Tidy Names and above the readout: the last thing in
