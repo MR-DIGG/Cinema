@@ -295,6 +295,20 @@ class Lookup:
             (norm_title, limit),
         ).fetchall()
 
+    def titles_named(self, norm_title: str) -> list[sqlite3.Row]:
+        """Every title of exactly this name, for `second_look`.
+
+        `candidates` stops at sixty, best known first, which is right for a
+        scorer that ranks and wrong for a caller that is looking for the one
+        row whose year and length agree: a common name has hundreds.
+        """
+        if not norm_title:
+            return []
+        return self._conn.execute(
+            "SELECT tconst, media_kind, year, end_year, runtime_min, imdb_votes"
+            "  FROM mindex_entry WHERE norm_title = ?",
+            (norm_title,)).fetchall()
+
     def seasons(self, series_tconst: str) -> dict:
         """``{season_number: (episode_count, first_air_year, last_air_year)}``.
 

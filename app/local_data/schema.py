@@ -418,7 +418,7 @@ CREATE TABLE IF NOT EXISTS matched_title (
 
     added_at            TEXT,
     match_confidence    REAL,
-    match_method        TEXT                -- exact | scored | pinned
+    match_method        TEXT                -- exact | scored | second_look | pinned
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS matched_title_genre (

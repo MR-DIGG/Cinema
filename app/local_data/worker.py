@@ -44,6 +44,7 @@ from .match import folder_pass as match_folder_pass
 from .match import index as match_index
 from .match import parse as match_parse
 from .match import resolve as match_resolve
+from .match import second_look as match_second_look
 from .match import write as match_write
 from .protocol import Cancelled, Emitter, JobState
 
@@ -745,6 +746,43 @@ class Run:
             parked.remove(record)
         return len(won)
 
+    def _second_look(self, parked, guesses, by_file, placements,
+                     confidence) -> int:
+        """Offer what is still parked to `match.second_look`.  Returns wins.
+
+        `parked` is edited in place, for `_retry_parked`'s reason.  The
+        confidence is the bar itself: these files cleared a different test,
+        not a higher one, and a title another file matched on its own score
+        keeps that score.
+        """
+        lookup = match_index.Lookup(self.layout.match_index)
+        try:
+            answers = match_second_look.look(
+                [r["file_id"] for r in parked], by_file, guesses, lookup,
+                check=self._check)
+        finally:
+            lookup.close()
+        for file_id, (tconst, guess) in answers.items():
+            row = by_file[file_id]
+            placements.setdefault(tconst, []).append({
+                "file_id": file_id,
+                "file_role": guess.role,
+                "season_number": guess.season,
+                "episode_number": guess.episode,
+                "absolute_episode": guess.absolute_episode,
+                "part_number": guess.part,
+                "episode_tconst": None,
+                "width": row["width"],
+                "resolution_class": row["resolution_class"],
+                "hdr_format": row["hdr_format"],
+                "size_bytes": row["size_bytes"],
+                "mtime_ns": row["mtime_ns"],
+            })
+            confidence.setdefault(
+                tconst, (self.cfg.accept_score, "second_look"))
+        parked[:] = [r for r in parked if r["file_id"] not in answers]
+        return len(answers)
+
     def stage_match(self) -> dict:
         built_at = match_index.catalogue_built_at(self.layout.online_db)
         if built_at is None:
@@ -948,6 +986,16 @@ class Run:
                     if rescued:
                         self.em.log("%d file(s) placed by an alternate title"
                                     % rescued)
+
+            # ---- second look ------------------------------------------
+            # After both tiers, so it is only ever shown what neither could
+            # place, and before the seasons, so a folder it places meets the
+            # same ladder as any other.  §11.4.13.11.
+            if parked:
+                found = self._second_look(
+                    parked, guesses, by_file, placements, confidence)
+                if found:
+                    self.em.log("%d file(s) placed by a second look" % found)
 
             # Now that every file has a tconst -- including the ones the
             # second tier just placed -- the folders can be asked which
